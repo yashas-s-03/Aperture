@@ -21,6 +21,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException
 
+from .runtime_limits import allow_server_api_key
 from .upload_guard import UploadTooLargeError, copy_upload_limited
 
 logger = logging.getLogger(__name__)
@@ -54,17 +55,23 @@ def parse_folder_id(value: str) -> str:
 
 
 def _api_key(supplied: str | None) -> str:
-    key = (
-        (supplied or "").strip()
-        or os.environ.get("GOOGLE_API_KEY", "").strip()
-        or os.environ.get("GEMINI_API_KEY", "").strip()
-    )
-    if not key:
-        raise HTTPException(
-            status_code=400,
-            detail="No Google API key available for Drive access.",
-        )
-    return key
+    explicit = (supplied or "").strip()
+    if explicit:
+        return explicit
+
+    if allow_server_api_key():
+        key = os.environ.get("GOOGLE_API_KEY", "").strip() or os.environ.get(
+            "GEMINI_API_KEY", ""
+        ).strip()
+        if key:
+            return key
+
+    detail = "No Google API key available for Drive access."
+    if os.environ.get("GOOGLE_API_KEY", "").strip() or os.environ.get(
+        "GEMINI_API_KEY", ""
+    ).strip():
+        detail += " The server's key is disabled (set ALLOW_SERVER_API_KEY=true to use it)."
+    raise HTTPException(status_code=400, detail=detail)
 
 
 def _get(url: str, timeout: int = 60) -> bytes:

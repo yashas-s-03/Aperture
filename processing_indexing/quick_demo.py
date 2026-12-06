@@ -36,7 +36,7 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
-from .runtime_limits import clip_ttl_minutes, max_video_seconds
+from .runtime_limits import allow_server_api_key, clip_ttl_minutes, max_video_seconds
 from .search_prompt import build_search_prompt
 from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .chunking import (
@@ -331,30 +331,33 @@ def _prompt(query: str) -> str:
 
 
 def _resolve_api_key(supplied: str | None, model: str = "") -> str:
-    """Find a key for whichever provider the selected model belongs to."""
+    """Find a key for whichever provider the selected model belongs to.
+
+    A caller-supplied key is always honoured. A key configured on the server is
+    only used when ``ALLOW_SERVER_API_KEY`` is enabled, so a public deployment
+    cannot silently spend the owner's quota on anonymous traffic.
+    """
+
+    explicit = (supplied or "").strip()
+    if explicit:
+        return explicit
 
     if is_openai_model(model):
-        key = (supplied or "").strip() or os.environ.get("OPENAI_API_KEY", "").strip()
-        if not key:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "No OpenAI API key available. Enter one in Developer settings, "
-                    "or set OPENAI_API_KEY in the backend environment."
-                ),
-            )
-        return key
+        provider, variable = "OpenAI", "OPENAI_API_KEY"
+    else:
+        provider, variable = "Gemini", "GEMINI_API_KEY"
 
-    key = (supplied or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "No Gemini API key available. Enter one in Developer settings, or "
-                "set GEMINI_API_KEY in the backend environment."
-            ),
-        )
-    return key
+    if allow_server_api_key():
+        server_key = os.environ.get(variable, "").strip()
+        if server_key:
+            return server_key
+
+    detail = f"No {provider} API key available. Enter one in Developer settings."
+    if os.environ.get(variable, "").strip():
+        detail += " The server's key is disabled (set ALLOW_SERVER_API_KEY=true to use it)."
+    else:
+        detail += f" Or set {variable} in the backend environment."
+    raise HTTPException(status_code=400, detail=detail)
 
 
 def _cut_clip(source: Path, start: float, end: float, destination: Path) -> bool:
