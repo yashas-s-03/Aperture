@@ -13,6 +13,7 @@ one provider's dimensions from leaking into the self-hosted pipeline.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,14 +27,25 @@ from .qdrant_store import deterministic_point_id
 # rather than free-form text.
 WINDOW_FILTER_PAYLOAD_FIELDS = ("video_id", "window_id")
 
+# Created once per collection per process: `create_payload_index` is idempotent
+# for the same schema, but repeating it on every read is wasteful and, against
+# some Qdrant deployments, slow. The lock keeps the registry thread-safe.
+_indexed_collections: set[str] = set()
+_indexed_collections_lock = threading.Lock()
+
 
 def ensure_window_payload_indexes(client: Any, collection_name: str) -> None:
     """Create the keyword indexes required by Library and idempotency reads.
 
-    `create_payload_index` is idempotent for the same schema, so this also
-    repairs an API-profile collection that was created before this safeguard
-    existed, without deleting or re-indexing any vectors.
+    Runs at most once per collection per process. `create_payload_index` is
+    idempotent for the same schema, so this also repairs an API-profile
+    collection that was created before this safeguard existed, without deleting
+    or re-indexing any vectors.
     """
+
+    with _indexed_collections_lock:
+        if collection_name in _indexed_collections:
+            return
 
     from qdrant_client.models import PayloadSchemaType
 
@@ -44,6 +56,16 @@ def ensure_window_payload_indexes(client: Any, collection_name: str) -> None:
             field_schema=PayloadSchemaType.KEYWORD,
             wait=True,
         )
+
+    with _indexed_collections_lock:
+        _indexed_collections.add(collection_name)
+
+
+def reset_payload_index_cache_for_tests() -> None:
+    """Drop the per-process payload-index registry (tests only)."""
+
+    with _indexed_collections_lock:
+        _indexed_collections.clear()
 
 
 class ProfileCollectionSchemaError(RuntimeError):

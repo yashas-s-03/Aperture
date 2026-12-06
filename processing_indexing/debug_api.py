@@ -707,11 +707,10 @@ def indexed_windows(
         settings, _expected, secrets = _library_runtime(
             runtime_session_id=runtime_session_id, profile_id=profile_id
         )
-        return {
-            "windows": list_windows(
-                settings=settings, video_id=video_id, limit=limit, include_vectors=vectors
-            )
-        }
+        result = list_windows(
+            settings=settings, video_id=video_id, limit=limit, include_vectors=vectors
+        )
+        return {"windows": result["windows"], "truncated": result.get("truncated", False)}
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
