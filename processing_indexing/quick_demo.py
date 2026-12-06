@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,7 +36,7 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
-from .runtime_limits import max_video_seconds
+from .runtime_limits import clip_ttl_minutes, max_video_seconds
 from .search_prompt import build_search_prompt
 from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .chunking import (
@@ -59,8 +60,10 @@ MAX_MOMENTS = 4
 # Longest single returned section. Anything longer is a region, not a moment.
 MAX_SECTION_SECONDS = 30.0
 
-# Clips live for the life of the backend process and are cleaned up on restart.
-_CLIP_ROOT = Path(tempfile.gettempdir()) / "rvce_quick_demo"
+# Generated clips live under a project-specific temp namespace. Each request
+# sweeps directories older than CLIP_TTL_MINUTES so an unattended server does
+# not accumulate them until restart.
+_CLIP_ROOT = Path(tempfile.gettempdir()) / "aperture_quick"
 
 _IMAGE_MIME = {
     ".jpg": "image/jpeg",
@@ -106,6 +109,32 @@ _MOMENT_SCHEMA: dict[str, Any] = {
     },
     "required": ["summary", "moments"],
 }
+
+
+def sweep_expired_clips() -> int:
+    """Delete request directories older than ``CLIP_TTL_MINUTES``.
+
+    Best-effort: a file removed concurrently by another request or held open by
+    the OS must never fail a user request. Returns the number of directories
+    removed, which is useful in tests and logs.
+    """
+
+    cutoff = time.time() - clip_ttl_minutes() * 60
+    removed = 0
+    try:
+        entries = list(_CLIP_ROOT.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+        except OSError:
+            logger.debug("could not inspect %s during clip sweep", entry, exc_info=True)
+    if removed:
+        logger.info("swept %d expired clip director(ies)", removed)
+    return removed
 
 
 def _save_upload(upload: UploadFile, destination: Path) -> int:
@@ -499,6 +528,7 @@ async def quick_voice_query(
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = _resolve_api_key(api_key, resolved_model)
+    sweep_expired_clips()
 
     workspace = _CLIP_ROOT / f"voice_{uuid.uuid4().hex}"
     workspace.mkdir(parents=True, exist_ok=True)
@@ -578,6 +608,7 @@ async def quick_search(
     # Resolve the model first: it decides which provider's key is needed.
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = _resolve_api_key(api_key, resolved_model)
+    sweep_expired_clips()
 
     request_id = uuid.uuid4().hex
     workspace = _CLIP_ROOT / request_id
@@ -858,6 +889,8 @@ async def quick_search(
 @router.get("/clip/{request_id}/{clip_name}")
 def quick_clip(request_id: str, clip_name: str) -> FileResponse:
     """Serve one previously cut clip."""
+
+    sweep_expired_clips()
 
     # Reject anything that is not a plain generated name, so this cannot be
     # used to read arbitrary files from disk.
