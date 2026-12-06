@@ -16,6 +16,7 @@ from .config import Settings
 from .models import VLMDescription
 from .preflight import model_statuses
 from .probe import probe_video, stable_video_id
+from .runtime_limits import api_index_concurrency
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
 SECRET_KEYS = {
@@ -178,7 +179,7 @@ class JobManager:
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
-        self._active: str | None = None
+        self._active: set[str] = set()
         # API-profile credentials live in RuntimeSessionStore, never in an
         # upload request or exported job configuration.  The resolver is
         # injected to avoid a debug_api import cycle.
@@ -311,17 +312,22 @@ class JobManager:
             **details,
         )
 
+    def active_count(self) -> int:
+        with self._lock:
+            return len(self._active)
+
     def start(self, job_id: str):
         job = self.get(job_id)
         with self._lock:
-            if self._active and self._active != job_id:
+            limit = api_index_concurrency()
+            if job_id not in self._active and len(self._active) >= limit:
                 raise RuntimeError("Another processing job is active")
             # A job directory is a durable record of one attempt.  Reusing it
             # after cancellation/failure previously mixed old rows with a new
             # run, so the UI now makes every retry a fresh upload/job.
             if job.status != "created":
                 raise RuntimeError("Job cannot be started")
-            self._active = job_id
+            self._active.add(job_id)
             job.status = "queued"
             self._activity(
                 job,
@@ -494,8 +500,7 @@ class JobManager:
         finally:
             self._forget_runtime_credentials(job)
             with self._lock:
-                if self._active == job.id:
-                    self._active = None
+                self._active.discard(job.id)
 
     def _settings(self, job):
         base = Settings.from_env()
