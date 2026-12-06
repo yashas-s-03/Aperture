@@ -44,6 +44,7 @@ from .quick_demo import router as quick_demo_router
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
 from .drive_library import router as drive_library_router
+from .request_guard import RequestGuardMiddleware
 from .runtime_limits import configure_logging
 from .runtime_profiles import (
     RuntimeProfileError,
@@ -106,6 +107,17 @@ _EXTRA_ORIGINS = [
 # project's whole subdomain space rather than pinning one URL.
 _ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
+HEAVY_REQUEST_PREFIXES = (
+    "/api/quick/search",
+    "/api/quick/index",
+    "/api/quick/voice-query",
+    "/api/quick/library/index-drive",
+    "/api/quick/library/search",
+    "/api/processing/jobs",
+    "/api/query/search",
+    "/api/query/verify",
+)
+app.add_middleware(RequestGuardMiddleware, heavy_prefixes=HEAVY_REQUEST_PREFIXES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_LOCAL_ORIGINS + _EXTRA_ORIGINS,

@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from processing_indexing.library import media_path_for_source
+from processing_indexing.request_guard import RequestGuardMiddleware
 from processing_indexing.runtime_limits import configure_logging
 from processing_indexing.runtime_profiles import redact_validation_errors
 from query_retrieval import config, encoders
@@ -43,6 +44,9 @@ logger = logging.getLogger(__name__)
 configure_logging()
 
 app = FastAPI(title="Query & Retrieval Module", version="0.2.0")
+app.add_middleware(
+    RequestGuardMiddleware, heavy_prefixes=("/search", "/verify")
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
