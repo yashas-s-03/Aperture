@@ -6,7 +6,8 @@ This workbench lets a team upload a video, inspect how it is processed into mult
 
 - `processing_indexing/`: local and API-based video indexing, overlapping windows, transcription, independent visual/audio/transcript/caption embeddings, selective captions, and profile-isolated Qdrant writes.
 - `query_retrieval/`: independent named-vector retrieval, reciprocal-rank fusion, bounded Qwen-VL cross-encoder reranking, optional VLM verification, and 2–5 second time localisation.
-- `processing_debug_frontend/`: the single Next.js UI for architecture selection, upload, inspection, and search.
+- `processing_debug_frontend/`: Next.js console UI for architecture selection, upload, inspection, and job-level search (the self-hosted / console path).
+- `video_search_frontend/`: Vite React UI for the hosted, Gemini-powered quick search and Drive library path (the product surface).
 
 The local default is deliberately safe: no API key is required for the processing UI's selection-only mode. API-based credentials are held only in the backend's in-memory, opaque session; the browser retains only its random session identifier. Restarting the backend clears every API key, and no key is written to job history, exports, diagnostics, or browser storage.
 
@@ -42,6 +43,23 @@ For a fresh checkout, run this once instead. It creates the virtual environment 
 ```
 
 Then open [http://127.0.0.1:3000](http://127.0.0.1:3000). The script starts Qdrant, the API, and the Next.js UI in the background.
+
+## Frontends and search paths
+
+There are two frontends and three search paths:
+
+| Frontend | Tech | Search paths it uses |
+|---|---|---|
+| `processing_debug_frontend/` | Next.js (App Router) | Self-hosted local Qdrant indexing + search; console job tooling |
+| `video_search_frontend/` | Vite + React | API-based quick search (`/api/quick/*`) and Drive library search |
+
+| Search path | Backend | What it does |
+|---|---|---|
+| Self-hosted local | `processing_indexing` + `query_retrieval` | Indexes video with local X-CLIP/CLAP/BGE-M3 + Whisper into a local Qdrant; searches and verifies locally. Console path. |
+| API-based quick search | `processing_indexing` (quick paths) | Single-call Gemini search/index over an uploaded video; returns playable clips. Product path for `video_search_frontend`. |
+| API-based Drive library | `processing_indexing` (drive library) | Indexes videos from a shared Drive folder into a per-browser library; searches that library. Product path for `video_search_frontend`. |
+
+Production env vars (Render/Vercel) and their consequences when unset are in [DEPLOY.md](./DEPLOY.md).
 
 ## Choose an architecture first
 
