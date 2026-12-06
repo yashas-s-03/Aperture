@@ -211,7 +211,7 @@ def _normalize_api_job_configuration(config: dict, session) -> dict:
 
 
 @app.exception_handler(RequestValidationError)
-async def safe_request_validation_error(
+def safe_request_validation_error(
     _request: Request, exc: RequestValidationError
 ):
     """Prevent FastAPI's default 422 body from reflecting API keys.
@@ -230,7 +230,7 @@ async def safe_request_validation_error(
 
 
 @app.exception_handler(StarletteHTTPException)
-async def friendly_upload_parse_error(request: Request, exc: StarletteHTTPException):
+def friendly_upload_parse_error(request: Request, exc: StarletteHTTPException):
     """Make FastAPI's opaque pre-endpoint multipart error actionable.
 
     File/Form parameters are parsed before ``create_job`` is invoked, so this

@@ -50,7 +50,7 @@ app.add_middleware(
 
 
 @app.exception_handler(RequestValidationError)
-async def safe_request_validation_error(
+def safe_request_validation_error(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     """Do not reflect malformed verification credentials in 422 responses.

@@ -168,7 +168,7 @@ def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]
 
 
 @router.post("/index-drive")
-async def index_drive_folder(
+def index_drive_folder(
     folder: str = Form(...),
     api_key: str | None = Form(None),
     model: str | None = Form(None),
