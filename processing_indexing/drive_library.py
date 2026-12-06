@@ -33,17 +33,17 @@ from fastapi import APIRouter, Form, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .drive_connector import (
-    _api_key,
-    _auth_request,
+    drive_api_key,
+    auth_request,
     fetch_drive_file,
     list_drive_videos,
     parse_folder_id,
 )
 from .quick_demo import (
-    _CLIP_ROOT,
-    _check_video_duration,
-    _probe_duration,
-    _resolve_api_key,
+    CLIP_ROOT,
+    check_video_duration,
+    probe_duration,
+    resolve_api_key,
     DEFAULT_MODEL,
 )
 from .quick_index import index_video_file
@@ -239,16 +239,16 @@ def index_drive_folder(
 
     library = library_for(library_id)
     folder_id = parse_folder_id(folder)
-    drive_key = _api_key(api_key)
+    drive_key = drive_api_key(api_key)
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    model_key = _resolve_api_key(None, resolved_model)
+    model_key = resolve_api_key(None, resolved_model)
 
     listing = list_drive_videos(folder=folder_id, api_key=drive_key)
     files = listing["files"][: max(1, min(int(max_videos), 50))]
     if not files:
         raise HTTPException(status_code=400, detail="No videos found in that folder.")
 
-    workspace = _CLIP_ROOT / f"drive_{uuid.uuid4().hex}"
+    workspace = CLIP_ROOT / f"drive_{uuid.uuid4().hex}"
     workspace.mkdir(parents=True, exist_ok=True)
 
     indexed: list[dict[str, Any]] = []
@@ -260,8 +260,8 @@ def index_drive_folder(
             try:
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)
-                duration = _probe_duration(local)
-                _check_video_duration(duration)
+                duration = probe_duration(local)
+                check_video_duration(duration)
                 meta = parse_filename(item["name"])
                 result = index_video_file(
                     source=local,
@@ -436,12 +436,12 @@ def library_media(
     if video_id not in scoped.videos:
         raise HTTPException(status_code=404, detail="Not in the library.")
 
-    key = _api_key(None)
+    key = drive_api_key(None)
     query = urllib.parse.urlencode({"alt": "media", "supportsAllDrives": "true"})
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(video_id)}?{query}"
 
     try:
-        upstream = urllib.request.urlopen(_auth_request(url, key), timeout=600)
+        upstream = urllib.request.urlopen(auth_request(url, key), timeout=600)
     except urllib.error.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Drive refused playback ({exc.code}).") from exc
     except (urllib.error.URLError, TimeoutError) as exc:

@@ -63,7 +63,7 @@ MAX_SECTION_SECONDS = 30.0
 # Generated clips live under a project-specific temp namespace. Each request
 # sweeps directories older than CLIP_TTL_MINUTES so an unattended server does
 # not accumulate them until restart.
-_CLIP_ROOT = Path(tempfile.gettempdir()) / "aperture_quick"
+CLIP_ROOT = Path(tempfile.gettempdir()) / "aperture_quick"
 
 _IMAGE_MIME = {
     ".jpg": "image/jpeg",
@@ -74,7 +74,7 @@ _IMAGE_MIME = {
     ".bmp": "image/bmp",
 }
 
-_VIDEO_MIME = {
+VIDEO_MIME = {
     ".mp4": "video/mp4",
     ".webm": "video/webm",
     ".mov": "video/quicktime",
@@ -122,7 +122,7 @@ def sweep_expired_clips() -> int:
     cutoff = time.time() - clip_ttl_minutes() * 60
     removed = 0
     try:
-        entries = list(_CLIP_ROOT.iterdir())
+        entries = list(CLIP_ROOT.iterdir())
     except OSError:
         return 0
     for entry in entries:
@@ -137,7 +137,7 @@ def sweep_expired_clips() -> int:
     return removed
 
 
-def _save_upload(upload: UploadFile, destination: Path) -> int:
+def save_upload(upload: UploadFile, destination: Path) -> int:
     """Stream one upload to disk, enforcing the configured size cap."""
 
     with destination.open("wb") as handle:
@@ -147,7 +147,7 @@ def _save_upload(upload: UploadFile, destination: Path) -> int:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
 
 
-def _check_video_duration(duration: float | None) -> None:
+def check_video_duration(duration: float | None) -> None:
     """Refuse videos longer than the configured maximum."""
 
     limit = max_video_seconds()
@@ -162,7 +162,7 @@ def _check_video_duration(duration: float | None) -> None:
         )
 
 
-def _probe_duration(path: Path) -> float | None:
+def probe_duration(path: Path) -> float | None:
     """Return a video's duration in seconds, or None if it cannot be read."""
 
     command = [
@@ -205,7 +205,7 @@ def _duration_clause(duration: float | None) -> str:
     )
 
 
-def _language_clause(language: str) -> str:
+def language_clause(language: str) -> str:
     """Ask for user-visible text in the chosen language, without touching data."""
 
     if not language or language.strip().lower() in {"", "english", "auto"}:
@@ -330,7 +330,7 @@ def _prompt(query: str) -> str:
     )
 
 
-def _resolve_api_key(supplied: str | None, model: str = "") -> str:
+def resolve_api_key(supplied: str | None, model: str = "") -> str:
     """Find a key for whichever provider the selected model belongs to.
 
     A caller-supplied key is always honoured. A key configured on the server is
@@ -530,16 +530,16 @@ async def quick_voice_query(
     """Turn a spoken request into the search text, using the multimodal model."""
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
     sweep_expired_clips()
 
-    workspace = _CLIP_ROOT / f"voice_{uuid.uuid4().hex}"
+    workspace = CLIP_ROOT / f"voice_{uuid.uuid4().hex}"
     workspace.mkdir(parents=True, exist_ok=True)
     try:
         suffix = Path(audio.filename or "clip.webm").suffix.lower() or ".webm"
         source = workspace / f"speech{suffix}"
         try:
-            _save_upload(audio, source)
+            save_upload(audio, source)
         finally:
             await audio.close()
 
@@ -610,17 +610,17 @@ async def quick_search(
 
     # Resolve the model first: it decides which provider's key is needed.
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
     sweep_expired_clips()
 
     request_id = uuid.uuid4().hex
-    workspace = _CLIP_ROOT / request_id
+    workspace = CLIP_ROOT / request_id
     workspace.mkdir(parents=True, exist_ok=True)
 
     suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
     source = workspace / f"source{suffix}"
     try:
-        _save_upload(video, source)
+        save_upload(video, source)
     except HTTPException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
@@ -631,7 +631,7 @@ async def quick_search(
         shutil.rmtree(workspace, ignore_errors=True)
         raise HTTPException(status_code=400, detail="The uploaded video was empty.")
 
-    mime_type = _VIDEO_MIME.get(suffix, "video/mp4")
+    mime_type = VIDEO_MIME.get(suffix, "video/mp4")
 
     # A spoken request travels with the video as a second file, so the model
     # receives the audio itself rather than text produced from it.
@@ -641,7 +641,7 @@ async def quick_search(
         audio_suffix = Path(audio.filename or "speech.webm").suffix.lower() or ".webm"
         raw_audio = workspace / f"request{audio_suffix}"
         try:
-            _save_upload(audio, raw_audio)
+            save_upload(audio, raw_audio)
         finally:
             await audio.close()
 
@@ -667,7 +667,7 @@ async def quick_search(
             continue
         path = workspace / f"reference_{index}{suffix}"
         try:
-            _save_upload(item, path)
+            save_upload(item, path)
         finally:
             await item.close()
         if path.stat().st_size:
@@ -680,11 +680,11 @@ async def quick_search(
         suffix = Path(reference.filename or "ref.mp4").suffix.lower() or ".mp4"
         path = workspace / f"reference_clip{suffix}"
         try:
-            _save_upload(reference, path)
+            save_upload(reference, path)
         finally:
             await reference.close()
         if path.stat().st_size:
-            extra_media.append((path, _VIDEO_MIME.get(suffix, "video/mp4")))
+            extra_media.append((path, VIDEO_MIME.get(suffix, "video/mp4")))
             reference_used = True
 
     if not extra_media and not normalized_query:
@@ -694,9 +694,9 @@ async def quick_search(
             detail="The attachments could not be processed. Try again, or type the request.",
         )
 
-    duration = _probe_duration(source)
+    duration = probe_duration(source)
     try:
-        _check_video_duration(duration)
+        check_video_duration(duration)
     except HTTPException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
@@ -709,7 +709,7 @@ async def quick_search(
             max_moments=MAX_MOMENTS,
         )
         + _duration_clause(duration)
-        + _language_clause(language)
+        + language_clause(language)
     )
 
     frames_sampled = 0
@@ -757,7 +757,7 @@ async def quick_search(
                     max_moments=MAX_MOMENTS,
                 )
                 + _duration_clause(chunk.duration_seconds)
-                + _language_clause(language)
+                + language_clause(language)
             )
             try:
                 chunk_payload, _ = runtime.generate_json(
@@ -899,7 +899,7 @@ def quick_clip(request_id: str, clip_name: str) -> FileResponse:
     # used to read arbitrary files from disk.
     if not request_id.isalnum() or not clip_name.replace("_", "").replace(".", "").isalnum():
         raise HTTPException(status_code=404, detail="Clip not found.")
-    clip_path = _CLIP_ROOT / request_id / clip_name
+    clip_path = CLIP_ROOT / request_id / clip_name
     if not clip_path.is_file():
         raise HTTPException(status_code=404, detail="Clip not found.")
     return FileResponse(clip_path, media_type="video/mp4")

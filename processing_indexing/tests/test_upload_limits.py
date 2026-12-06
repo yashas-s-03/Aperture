@@ -30,7 +30,7 @@ def test_copy_upload_limited_allows_a_stream_at_the_cap():
 
 @pytest.fixture()
 def search_client(tmp_path, monkeypatch):
-    monkeypatch.setattr(quick_demo, "_CLIP_ROOT", tmp_path / "clips")
+    monkeypatch.setattr(quick_demo, "CLIP_ROOT", tmp_path / "clips")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("ALLOW_SERVER_API_KEY", "true")
     app = FastAPI()
@@ -57,7 +57,7 @@ def test_search_rejects_a_video_over_max_video_minutes(
     search_client: TestClient, monkeypatch
 ):
     monkeypatch.setenv("MAX_VIDEO_MINUTES", "2")
-    monkeypatch.setattr(quick_demo, "_probe_duration", lambda _path: 600.0)
+    monkeypatch.setattr(quick_demo, "probe_duration", lambda _path: 600.0)
 
     response = search_client.post(
         "/api/quick/search",

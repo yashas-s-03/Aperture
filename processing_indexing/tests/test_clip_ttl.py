@@ -11,7 +11,7 @@ from processing_indexing import quick_demo
 
 
 def test_temp_namespace_is_project_specific():
-    assert quick_demo._CLIP_ROOT.name == "aperture_quick"
+    assert quick_demo.CLIP_ROOT.name == "aperture_quick"
 
 
 def test_sweep_removes_only_expired_request_directories(monkeypatch, tmp_path):
@@ -26,7 +26,7 @@ def test_sweep_removes_only_expired_request_directories(monkeypatch, tmp_path):
 
     stale = time.time() - 2 * 60 * 60
     os.utime(old, (stale, stale))
-    monkeypatch.setattr(quick_demo, "_CLIP_ROOT", root)
+    monkeypatch.setattr(quick_demo, "CLIP_ROOT", root)
     monkeypatch.setenv("CLIP_TTL_MINUTES", "60")
 
     removed = quick_demo.sweep_expired_clips()
@@ -37,5 +37,5 @@ def test_sweep_removes_only_expired_request_directories(monkeypatch, tmp_path):
 
 
 def test_sweep_is_a_noop_when_the_root_does_not_exist(monkeypatch, tmp_path):
-    monkeypatch.setattr(quick_demo, "_CLIP_ROOT", tmp_path / "missing")
+    monkeypatch.setattr(quick_demo, "CLIP_ROOT", tmp_path / "missing")
     assert quick_demo.sweep_expired_clips() == 0

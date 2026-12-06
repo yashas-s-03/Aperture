@@ -54,7 +54,7 @@ def parse_folder_id(value: str) -> str:
     )
 
 
-def _api_key(supplied: str | None) -> str:
+def drive_api_key(supplied: str | None) -> str:
     explicit = (supplied or "").strip()
     if explicit:
         return explicit
@@ -74,7 +74,7 @@ def _api_key(supplied: str | None) -> str:
     raise HTTPException(status_code=400, detail=detail)
 
 
-def _auth_request(url: str, api_key: str) -> urllib.request.Request:
+def auth_request(url: str, api_key: str) -> urllib.request.Request:
     """Build a Drive request with the key in a header, never the URL.
 
     Query-string keys leak into exception text, logs, and proxy records. Google
@@ -87,7 +87,7 @@ def _auth_request(url: str, api_key: str) -> urllib.request.Request:
 def _get(url: str, api_key: str, timeout: int = 60) -> bytes:
     try:
         with urllib.request.urlopen(
-            _auth_request(url, api_key), timeout=timeout
+            auth_request(url, api_key), timeout=timeout
         ) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
@@ -154,7 +154,7 @@ def list_drive_videos_route(
     folder: str = Form(...),
     api_key: str | None = Form(None),
 ) -> dict[str, object]:
-    return list_drive_videos(folder=folder, api_key=_api_key(api_key))
+    return list_drive_videos(folder=folder, api_key=drive_api_key(api_key))
 
 
 def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
@@ -164,7 +164,7 @@ def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?{query}"
     try:
         with urllib.request.urlopen(
-            _auth_request(url, api_key), timeout=600
+            auth_request(url, api_key), timeout=600
         ) as response, destination.open("wb") as handle:
             try:
                 copy_upload_limited(response, handle)

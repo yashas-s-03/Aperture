@@ -31,13 +31,13 @@ from .openai_runtime import (
 from .search_prompt import SHARED_EDGE_CASES
 from .quick_demo import (
     DEFAULT_MODEL,
-    _CLIP_ROOT,
-    _VIDEO_MIME,
-    _check_video_duration,
-    _language_clause,
-    _probe_duration,
-    _resolve_api_key,
-    _save_upload,
+    CLIP_ROOT,
+    VIDEO_MIME,
+    check_video_duration,
+    language_clause,
+    probe_duration,
+    resolve_api_key,
+    save_upload,
     sweep_expired_clips,
 )
 
@@ -181,7 +181,7 @@ def index_video_file(
 ) -> dict[str, Any]:
     """Index one already-downloaded video. Shared by the upload and Drive paths."""
 
-    prompt = _index_prompt(duration) + _language_clause(language)
+    prompt = _index_prompt(duration) + language_clause(language)
 
     if is_openai_model(model):
         frames = sample_frames(source, duration, workspace)
@@ -203,7 +203,7 @@ def index_video_file(
                 model=model,
                 prompt=prompt,
                 media_path=source,
-                media_mime_type=_VIDEO_MIME.get(source.suffix.lower(), "video/mp4"),
+                media_mime_type=VIDEO_MIME.get(source.suffix.lower(), "video/mp4"),
                 response_schema=_INDEX_SCHEMA,
                 operation_name="quick_index",
             )
@@ -277,17 +277,17 @@ async def quick_index(
     """Segment one video into indexed windows with a single model call."""
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
     sweep_expired_clips()
 
     request_id = uuid.uuid4().hex
-    workspace = _CLIP_ROOT / f"index_{request_id}"
+    workspace = CLIP_ROOT / f"index_{request_id}"
     workspace.mkdir(parents=True, exist_ok=True)
 
     suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
     source = workspace / f"source{suffix}"
     try:
-        _save_upload(video, source)
+        save_upload(video, source)
     except HTTPException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
@@ -298,13 +298,13 @@ async def quick_index(
         shutil.rmtree(workspace, ignore_errors=True)
         raise HTTPException(status_code=400, detail="The uploaded video was empty.")
 
-    duration = _probe_duration(source)
+    duration = probe_duration(source)
     try:
-        _check_video_duration(duration)
+        check_video_duration(duration)
     except HTTPException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise
-    prompt = _index_prompt(duration) + _language_clause(language)
+    prompt = _index_prompt(duration) + language_clause(language)
 
     try:
         if is_openai_model(resolved_model):
@@ -330,7 +330,7 @@ async def quick_index(
                     model=resolved_model,
                     prompt=prompt,
                     media_path=source,
-                    media_mime_type=_VIDEO_MIME.get(suffix, "video/mp4"),
+                    media_mime_type=VIDEO_MIME.get(suffix, "video/mp4"),
                     response_schema=_INDEX_SCHEMA,
                     operation_name="quick_index",
                 )

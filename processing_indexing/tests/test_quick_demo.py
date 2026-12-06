@@ -48,10 +48,10 @@ def _fake_runtime(fail_names: set[str]):
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(quick_demo, "_CLIP_ROOT", tmp_path / "clips")
+    monkeypatch.setattr(quick_demo, "CLIP_ROOT", tmp_path / "clips")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("ALLOW_SERVER_API_KEY", "true")
-    monkeypatch.setattr(quick_demo, "_probe_duration", lambda _path: 400.0)
+    monkeypatch.setattr(quick_demo, "probe_duration", lambda _path: 400.0)
     monkeypatch.setattr(quick_demo, "_cut_clip", lambda *_args, **_kwargs: False)
     chunks = [
         Chunk(path=tmp_path / "chunk_000.mp4", offset_seconds=0.0, duration_seconds=120.0),
