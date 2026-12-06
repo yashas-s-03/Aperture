@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -57,6 +58,20 @@ from .runtime_sessions import (
 
 app = FastAPI(title="Processing Debug API")
 logger = logging.getLogger(__name__)
+
+# Statuses after which no further job event can arrive. "completed" is what
+# the api-gemini pipeline reports; the RunStatus spellings cover the local
+# pipeline. Keep both so the SSE consumer never waits on a finished job.
+TERMINAL_JOB_STATUSES = frozenset(
+    {
+        "complete",
+        "completed",
+        "completed_with_errors",
+        "partial",
+        "failed",
+        "cancelled",
+    }
+)
 MULTIPART_PARSE_ERROR = "There was an error parsing the body"
 # Starlette changed this detail string across releases; recognise both so the
 # actionable recovery message survives a dependency upgrade.
@@ -439,36 +454,34 @@ def get_job(job_id: str):
 def start_job(job_id: str):
     try:
         return manager.start(job_id).public()
+    except KeyError as exc:
+        raise HTTPException(404, "Job not found") from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc))
 
 
 @app.post("/api/processing/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
-    return manager.cancel(job_id).public()
+    try:
+        return manager.cancel(job_id).public()
+    except KeyError as exc:
+        raise HTTPException(404, "Job not found") from exc
 
 
 @app.get("/api/processing/jobs/{job_id}/events")
-def events(job_id: str):
+async def events(job_id: str):
     job = job_or_404(job_id)
 
-    def stream():
+    async def stream():
         sent = 0
         while True:
             while sent < len(job.events):
                 yield f"data: {json.dumps(job.events[sent])}\n\n"
                 sent += 1
-            if job.status in {
-                "complete",
-                "completed_with_errors",
-                "partial",
-                "failed",
-                "cancelled",
-            }:
+            if job.status in TERMINAL_JOB_STATUSES:
                 break
-            import time
-
-            time.sleep(0.25)
+            # Yield control instead of occupying a worker thread per client.
+            await asyncio.sleep(0.25)
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 
