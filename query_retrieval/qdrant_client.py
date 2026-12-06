@@ -76,17 +76,24 @@ def _search(vector_name: str, vector: list[float], top_k: int) -> list[dict]:
             with_payload=True,
         ).points
     except UnexpectedResponse as exc:
-        # A structured HTTP response from a live server (e.g. 404 on a
-        # collection that hasn't been created yet) - Qdrant is reachable,
-        # there's just nothing to find. Treated as a normal empty result.
-        # Avoid logging a third-party response string.  Some HTTP clients
-        # include request URLs or Authorization context in exceptions.
+        # A 404 is a structured "collection not created yet" response: Qdrant
+        # is reachable, there is simply nothing to find. Any other status
+        # (401/403 auth, 429 throttling, 5xx) means the search did not run, so
+        # surface it instead of returning an empty result that looks like no
+        # matches. Never log the response body: it can echo request context.
+        status = getattr(exc, "status_code", None)
+        if status == 404:
+            logger.warning(
+                "Qdrant search on '%s': collection is not created yet (404)",
+                vector_name,
+            )
+            return []
         logger.warning(
-            "Qdrant search on '%s' failed (bad response: %s)",
-            vector_name,
-            type(exc).__name__,
+            "Qdrant search on '%s' failed (status=%s)", vector_name, status
         )
-        return []
+        raise QdrantSearchError(
+            f"Qdrant search on '{vector_name}' failed (status {status})"
+        ) from exc
     except Exception as exc:  # noqa: BLE001 - genuine connection failure, not a bad response
         # The browser needs to distinguish a connection outage from no hits,
         # not receive an exception string that could contain credentials.
