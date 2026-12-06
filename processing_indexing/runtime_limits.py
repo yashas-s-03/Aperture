@@ -1,0 +1,101 @@
+"""Operator-tunable runtime limits, read from the environment at call time.
+
+These are functions rather than import-time constants so a test can override
+one limit without reloading modules, and so a deployed process can be tuned
+through environment variables without a code change. Invalid or missing values
+fall back to the documented default rather than failing the request path.
+"""
+from __future__ import annotations
+
+import os
+
+_MEGABYTE = 1024 * 1024
+
+
+def _int_env(name: str, default: int, *, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    if value < minimum:
+        return default
+    return value
+
+
+def _bool_env(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def max_upload_bytes() -> int:
+    """Largest accepted upload/download. ``MAX_UPLOAD_MB`` (default 700)."""
+
+    return _int_env("MAX_UPLOAD_MB", 700, minimum=1) * _MEGABYTE
+
+
+def max_upload_megabytes() -> int:
+    return max_upload_bytes() // _MEGABYTE
+
+
+def clip_ttl_minutes() -> int:
+    """How long generated quick-search clips stay on disk. Default 60."""
+
+    return _int_env("CLIP_TTL_MINUTES", 60, minimum=1)
+
+
+def max_video_seconds() -> float:
+    """Longest accepted video duration. ``MAX_VIDEO_MINUTES`` (default 120)."""
+
+    return float(_int_env("MAX_VIDEO_MINUTES", 120, minimum=1) * 60)
+
+
+def allow_server_api_key() -> bool:
+    """Whether a server-configured provider key may be used for a request.
+
+    Off by default: an operator who deploys a shared key must opt in, so a
+    public instance does not silently spend the owner's quota.
+    """
+
+    return _bool_env("ALLOW_SERVER_API_KEY", False)
+
+
+def rate_limit_per_minute() -> int:
+    """Per-client request budget. ``0`` (the default) disables limiting."""
+
+    return _int_env("RATE_LIMIT_PER_MINUTE", 0)
+
+
+def max_concurrent_heavy_requests() -> int:
+    """How many media-heavy requests may run at once. Default 2."""
+
+    return _int_env("MAX_CONCURRENT_HEAVY_REQUESTS", 2, minimum=1)
+
+
+def trust_proxy_headers() -> bool:
+    """Whether ``X-Forwarded-For`` may identify the client for rate limits."""
+
+    return _bool_env("TRUST_PROXY_HEADERS", False)
+
+
+def runtime_session_cap() -> int:
+    """Maximum live in-memory runtime sessions. Default 200."""
+
+    return _int_env("RUNTIME_SESSION_CAP", 200, minimum=1)
+
+
+def api_index_concurrency() -> int:
+    """Window-level indexing concurrency. Default 1 (serial)."""
+
+    return _int_env("API_INDEX_CONCURRENCY", 1, minimum=1)
+
+
+def log_level() -> str:
+    """Root log level name. Default ``INFO``."""
+
+    value = os.environ.get("LOG_LEVEL", "INFO").strip().upper()
+    return value or "INFO"
