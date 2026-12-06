@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import shutil
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,7 +27,6 @@ import uuid
 from datetime import datetime, timedelta
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Form, HTTPException
@@ -42,13 +41,26 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/quick/library", tags=["quick"])
 
-_TOKEN = re.compile(r"[^\W\d_]+", re.UNICODE)
-
-
 def tokenize(text: str) -> list[str]:
-    """Lowercase word tokens. Unicode-aware so Indic scripts are not dropped."""
+    """Lowercase word tokens.
 
-    return [token.lower() for token in _TOKEN.findall(text or "")]
+    Digits are kept: camera numbers, dates, and times are meaningful query
+    terms. Combining marks are kept too, so scripts that encode a syllable
+    with a base letter plus a mark (Devanagari and other Indic scripts) are not
+    split into fragments.
+    """
+
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in text or "":
+        if char.isalnum() or unicodedata.category(char).startswith("M"):
+            current.append(char)
+        elif current:
+            tokens.append("".join(current).lower())
+            current = []
+    if current:
+        tokens.append("".join(current).lower())
+    return tokens
 
 
 @dataclass
