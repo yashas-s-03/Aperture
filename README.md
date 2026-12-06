@@ -114,7 +114,7 @@ Create the Python environment and install all dependencies:
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-processing.txt -r requirements.txt
+python -m pip install -r requirements-processing.txt
 ```
 
 Start the unified API:
