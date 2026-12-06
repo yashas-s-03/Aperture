@@ -35,7 +35,9 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
+from .runtime_limits import max_video_seconds
 from .search_prompt import build_search_prompt
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .chunking import (
     CHUNK_SECONDS,
     MAX_PARALLEL_CHUNKS,
@@ -104,6 +106,31 @@ _MOMENT_SCHEMA: dict[str, Any] = {
     },
     "required": ["summary", "moments"],
 }
+
+
+def _save_upload(upload: UploadFile, destination: Path) -> int:
+    """Stream one upload to disk, enforcing the configured size cap."""
+
+    with destination.open("wb") as handle:
+        try:
+            return copy_upload_limited(upload.file, handle)
+        except UploadTooLargeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+
+
+def _check_video_duration(duration: float | None) -> None:
+    """Refuse videos longer than the configured maximum."""
+
+    limit = max_video_seconds()
+    if duration is not None and duration > limit:
+        minutes = max(1, int(round(limit / 60)))
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"The video is longer than the {minutes} minute limit. "
+                "Upload a shorter video or raise MAX_VIDEO_MINUTES on the server."
+            ),
+        )
 
 
 def _probe_duration(path: Path) -> float | None:
@@ -479,8 +506,7 @@ async def quick_voice_query(
         suffix = Path(audio.filename or "clip.webm").suffix.lower() or ".webm"
         source = workspace / f"speech{suffix}"
         try:
-            with source.open("wb") as handle:
-                shutil.copyfileobj(audio.file, handle)
+            _save_upload(audio, source)
         finally:
             await audio.close()
 
@@ -560,8 +586,10 @@ async def quick_search(
     suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
     source = workspace / f"source{suffix}"
     try:
-        with source.open("wb") as handle:
-            shutil.copyfileobj(video.file, handle)
+        _save_upload(video, source)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
     finally:
         await video.close()
 
@@ -579,8 +607,7 @@ async def quick_search(
         audio_suffix = Path(audio.filename or "speech.webm").suffix.lower() or ".webm"
         raw_audio = workspace / f"request{audio_suffix}"
         try:
-            with raw_audio.open("wb") as handle:
-                shutil.copyfileobj(audio.file, handle)
+            _save_upload(audio, raw_audio)
         finally:
             await audio.close()
 
@@ -606,8 +633,7 @@ async def quick_search(
             continue
         path = workspace / f"reference_{index}{suffix}"
         try:
-            with path.open("wb") as handle:
-                shutil.copyfileobj(item.file, handle)
+            _save_upload(item, path)
         finally:
             await item.close()
         if path.stat().st_size:
@@ -620,8 +646,7 @@ async def quick_search(
         suffix = Path(reference.filename or "ref.mp4").suffix.lower() or ".mp4"
         path = workspace / f"reference_clip{suffix}"
         try:
-            with path.open("wb") as handle:
-                shutil.copyfileobj(reference.file, handle)
+            _save_upload(reference, path)
         finally:
             await reference.close()
         if path.stat().st_size:
@@ -636,6 +661,11 @@ async def quick_search(
         )
 
     duration = _probe_duration(source)
+    try:
+        _check_video_duration(duration)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
     prompt = (
         build_search_prompt(
             query=normalized_query,

@@ -14,13 +14,14 @@ import json
 import logging
 import os
 import re
-import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException
+
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,10 @@ def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?{query}"
     try:
         with urllib.request.urlopen(url, timeout=600) as response, destination.open("wb") as handle:
-            shutil.copyfileobj(response, handle)
+            try:
+                copy_upload_limited(response, handle)
+            except UploadTooLargeError as exc:
+                raise HTTPException(status_code=413, detail=str(exc)) from exc
     except urllib.error.HTTPError as exc:
         raise HTTPException(
             status_code=400,

@@ -33,9 +33,11 @@ from .quick_demo import (
     DEFAULT_MODEL,
     _CLIP_ROOT,
     _VIDEO_MIME,
+    _check_video_duration,
     _language_clause,
     _probe_duration,
     _resolve_api_key,
+    _save_upload,
 )
 
 logger = logging.getLogger(__name__)
@@ -283,8 +285,10 @@ async def quick_index(
     suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
     source = workspace / f"source{suffix}"
     try:
-        with source.open("wb") as handle:
-            shutil.copyfileobj(video.file, handle)
+        _save_upload(video, source)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
     finally:
         await video.close()
 
@@ -293,6 +297,11 @@ async def quick_index(
         raise HTTPException(status_code=400, detail="The uploaded video was empty.")
 
     duration = _probe_duration(source)
+    try:
+        _check_video_duration(duration)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
     prompt = _index_prompt(duration) + _language_clause(language)
 
     try:

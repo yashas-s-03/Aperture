@@ -33,7 +33,13 @@ from fastapi import APIRouter, Form, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .drive_connector import fetch_drive_file, list_drive_videos, parse_folder_id, _api_key
-from .quick_demo import _CLIP_ROOT, _probe_duration, _resolve_api_key, DEFAULT_MODEL
+from .quick_demo import (
+    _CLIP_ROOT,
+    _check_video_duration,
+    _probe_duration,
+    _resolve_api_key,
+    DEFAULT_MODEL,
+)
 from .quick_index import index_video_file
 from .nvr_metadata import extract_time_filter, matches_constraint, parse_filename
 
@@ -199,6 +205,7 @@ def index_drive_folder(
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)
                 duration = _probe_duration(local)
+                _check_video_duration(duration)
                 meta = parse_filename(item["name"])
                 result = index_video_file(
                     source=local,

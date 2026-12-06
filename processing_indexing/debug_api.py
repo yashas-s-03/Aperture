@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from io import BytesIO
 import math
 import mimetypes
 import os
@@ -38,6 +39,7 @@ from .library import (
 )
 from .preflight import model_statuses
 from .probe import VideoProbeError
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .quick_demo import router as quick_demo_router
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
@@ -438,8 +440,14 @@ async def create_job(video: UploadFile = File(...), configuration: str = Form("{
             if session.profile.id != config.get("profile_id"):
                 raise ValueError("Runtime session profile does not match the indexing job")
             config = _normalize_api_job_configuration(config, session)
-        data = await video.read()
-        job = manager.create(video.filename or "", data, config)
+        buffer = BytesIO()
+        try:
+            copy_upload_limited(video.file, buffer)
+        except UploadTooLargeError as exc:
+            raise HTTPException(413, str(exc)) from exc
+        finally:
+            await video.close()
+        job = manager.create(video.filename or "", buffer.getvalue(), config)
         return job.public()
     except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc))
