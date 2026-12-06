@@ -41,6 +41,7 @@ from .preflight import model_statuses
 from .probe import VideoProbeError
 from .upload_guard import UploadTooLargeError
 from .quick_demo import (
+    ApiKeyRequiredError,
     router as quick_demo_router,
     sweep_expired_clips,
     clip_ttl_minutes,
@@ -170,12 +171,31 @@ async def _library_id_required_handler(_request, _exc):
             "code": "library_id_required",
         },
     )
+
+
+@app.exception_handler(ApiKeyRequiredError)
+async def _api_key_required_handler(_request, exc):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": exc.detail, "code": "api_key_required"},
+    )
 # Ephemeral by design: credentials live only in this process and are cleared on
 # backend restart.  Worker integration reads private config by opaque id; HTTP
 # responses always call RuntimeSession.public().
 runtime_sessions = RuntimeSessionStore()
 manager = JobManager(runtime_config_resolver=runtime_sessions.get_runtime_config)
 query_api.set_runtime_session_resolver(runtime_sessions.get_runtime_config)
+
+# A single worker matches the in-memory, process-local design: rate limits,
+# runtime sessions and libraries live in one process. Warn if an operator has
+# configured more, since they would diverge across processes.
+_web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
+if _web_concurrency > 1:
+    logger.warning(
+        "WEB_CONCURRENCY=%s > 1: rate limits, sessions and libraries are "
+        "process-local; run a single uvicorn worker.",
+        _web_concurrency,
+    )
 
 # Stateless single-call video search and indexing; independent of the
 # Qdrant-backed pipeline above.
