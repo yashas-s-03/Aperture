@@ -6,7 +6,6 @@ import logging
 import math
 import mimetypes
 import os
-import re
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -316,32 +315,18 @@ def friendly_upload_parse_error(request: Request, exc: StarletteHTTPException):
 
 
 def media_response(path, request: Request):
-    """Serve a local indexed upload with browser range-request support."""
-    size = path.stat().st_size
+    """Serve a local indexed upload with browser range-request support.
+
+    Starlette's ``FileResponse`` parses the Range header (``bytes=a-b``,
+    ``bytes=a-``, ``bytes=-n``), clamps to the file size, streams the file in
+    chunks, returns 206 with ``Content-Range``/``Accept-Ranges`` for a
+    satisfiable range, and 416 with ``Content-Range: bytes */size`` when the
+    range is unsatisfiable. Range support is available in Starlette >= 0.27;
+    requirements-api.txt pins a floor accordingly.
+    """
+
     content_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
-    header = request.headers.get("range")
-    if not header:
-        return FileResponse(path, media_type=content_type)
-    match = re.match(r"bytes=(\d*)-(\d*)", header)
-    if not match:
-        raise HTTPException(416, "Invalid range")
-    start = int(match.group(1) or 0)
-    end = min(int(match.group(2) or size - 1), size - 1)
-    if start > end or start >= size:
-        raise HTTPException(416, "Range outside file")
-    with path.open("rb") as stream:
-        stream.seek(start)
-        data = stream.read(end - start + 1)
-    return Response(
-        data,
-        status_code=206,
-        media_type=content_type,
-        headers={
-            "Content-Range": f"bytes {start}-{end}/{size}",
-            "Accept-Ranges": "bytes",
-            "Content-Length": str(len(data)),
-        },
-    )
+    return FileResponse(path, media_type=content_type)
 
 
 def job_or_404(job_id):
