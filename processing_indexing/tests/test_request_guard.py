@@ -27,6 +27,29 @@ def _app() -> FastAPI:
     return app
 
 
+def _job_app() -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(
+        RequestGuardMiddleware,
+        heavy_prefixes=("/api/processing/jobs",),
+        heavy_methods={"/api/processing/jobs": ("POST",)},
+    )
+
+    @app.post("/api/processing/jobs")
+    def create_job():
+        return {"ok": True}
+
+    @app.get("/api/processing/jobs/{job_id}")
+    def job_status(job_id: str):
+        return {"ok": True}
+
+    @app.post("/api/processing/jobs/{job_id}/cancel")
+    def cancel(job_id: str):
+        return {"ok": True}
+
+    return app
+
+
 def test_rate_limit_returns_429_after_the_budget(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
     client = TestClient(_app())
@@ -85,3 +108,35 @@ def test_client_identifier_honours_forwarded_header_when_enabled(monkeypatch):
         "headers": [(b"x-forwarded-for", b"203.0.113.9, 10.0.0.1")],
     }
     assert client_identifier(scope) == "203.0.113.9"
+
+
+def test_polling_a_job_does_not_spend_the_heavy_budget(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    client = TestClient(_job_app())
+
+    assert client.post("/api/processing/jobs").status_code == 200
+    # The processing UI polls status every second; that must stay cheap.
+    for _ in range(5):
+        assert client.get("/api/processing/jobs/abc").status_code == 200
+    assert client.post("/api/processing/jobs").status_code == 429
+
+
+def test_cancel_is_excluded_from_the_heavy_budget(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    client = TestClient(_job_app())
+
+    assert client.post("/api/processing/jobs/abc/cancel").status_code == 200
+    assert client.post("/api/processing/jobs/abc/cancel").status_code == 200
+
+
+def test_heavy_matching_is_method_aware():
+    middleware = RequestGuardMiddleware(
+        app=None,
+        heavy_prefixes=("/api/processing/jobs",),
+        heavy_methods={"/api/processing/jobs": ("POST",)},
+    )
+
+    assert middleware._is_heavy({"path": "/api/processing/jobs", "method": "POST"})
+    assert not middleware._is_heavy(
+        {"path": "/api/processing/jobs/abc", "method": "GET"}
+    )

@@ -117,7 +117,12 @@ HEAVY_REQUEST_PREFIXES = (
     "/api/query/search",
     "/api/query/verify",
 )
-app.add_middleware(RequestGuardMiddleware, heavy_prefixes=HEAVY_REQUEST_PREFIXES)
+app.add_middleware(
+    RequestGuardMiddleware,
+    heavy_prefixes=HEAVY_REQUEST_PREFIXES,
+    # Polling and inspecting a job is cheap; only its POST actions do work.
+    heavy_methods={"/api/processing/jobs": ("POST",)},
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_LOCAL_ORIGINS + _EXTRA_ORIGINS,

@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from fastapi.responses import JSONResponse
@@ -104,23 +104,45 @@ class RequestGuardMiddleware:
         app: Any,
         *,
         heavy_prefixes: Iterable[str],
-        exclude_suffixes: Iterable[str] = ("/events", "/video"),
+        exclude_suffixes: Iterable[str] = ("/events", "/video", "/cancel"),
+        heavy_methods: Mapping[str, Collection[str]] | None = None,
     ) -> None:
         self.app = app
         self._prefixes = tuple(heavy_prefixes)
         self._exclude_suffixes = tuple(exclude_suffixes)
+        # A prefix can mix cheap reads with expensive writes. The processing
+        # job routes are one example: the UI polls job status every second,
+        # but only creating or starting a job actually does heavy work.
+        self._heavy_methods = {
+            prefix: frozenset(method.upper() for method in methods)
+            for prefix, methods in (heavy_methods or {}).items()
+        }
         self._limiter = RateLimiter()
         self._gate = HeavyRequestGate()
 
-    def _is_heavy(self, path: str) -> bool:
-        if not path.startswith(self._prefixes):
+    def _matching_prefix(self, path: str) -> str | None:
+        for prefix in self._prefixes:
+            if path.startswith(prefix):
+                return prefix
+        return None
+
+    def _is_heavy(self, scope: dict[str, Any]) -> bool:
+        path = scope.get("path", "")
+        prefix = self._matching_prefix(path)
+        if prefix is None:
             return False
-        # Long-lived SSE streams and byte-range media reads are cheap to open
-        # and must not consume a heavy slot or the one-minute budget.
-        return not path.endswith(self._exclude_suffixes)
+        # Long-lived SSE streams, byte-range media reads, and cancellations
+        # are cheap to open and must not consume a heavy slot or the
+        # one-minute budget.
+        if path.endswith(self._exclude_suffixes):
+            return False
+        methods = self._heavy_methods.get(prefix)
+        if methods is not None and str(scope.get("method", "")).upper() not in methods:
+            return False
+        return True
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") != "http" or not self._is_heavy(scope.get("path", "")):
+        if scope.get("type") != "http" or not self._is_heavy(scope):
             await self.app(scope, receive, send)
             return
 
