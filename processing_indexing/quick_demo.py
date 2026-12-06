@@ -36,8 +36,18 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
-from .runtime_limits import allow_server_api_key, clip_ttl_minutes, max_video_seconds
+from .server_key_budget import (
+    check_server_key_request,
+    charge_server_key_minutes,
+)
 from .search_prompt import build_search_prompt
+from .runtime_limits import (
+    allow_server_api_key,
+    clip_ttl_minutes,
+    max_video_seconds,
+    server_key_daily_requests,
+    server_key_daily_video_minutes,
+)
 from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .chunking import (
     CHUNK_SECONDS,
@@ -380,6 +390,7 @@ def resolve_api_key(supplied: str | None, model: str = "") -> str:
     if allow_server_api_key():
         server_key = os.environ.get(variable, "").strip()
         if server_key:
+            check_server_key_request(server_key_daily_requests())
             return server_key
 
     detail = f"No {provider} API key available. Enter one in Developer settings."
@@ -730,6 +741,10 @@ def quick_search(
             )
 
         duration = probe_duration(source)
+        if not api_key and allow_server_api_key():
+            charge_server_key_minutes(
+                duration / 60.0, server_key_daily_video_minutes()
+            )
         try:
             check_video_duration(duration)
         except HTTPException:

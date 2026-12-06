@@ -40,6 +40,7 @@ from .library import (
 from .preflight import model_statuses
 from .probe import VideoProbeError
 from .upload_guard import UploadTooLargeError
+from .server_key_budget import ServerKeyBudgetExhausted
 from .quick_demo import (
     ApiKeyRequiredError,
     router as quick_demo_router,
@@ -53,7 +54,12 @@ from .drive_library import (
     router as drive_library_router,
 )
 from .request_guard import RequestGuardMiddleware
-from .runtime_limits import configure_logging
+from .runtime_limits import (
+    allow_server_api_key,
+    configure_logging,
+    server_key_daily_requests,
+    server_key_daily_video_minutes,
+)
 from .runtime_profiles import (
     RuntimeProfileError,
     get_profile,
@@ -179,6 +185,14 @@ async def _api_key_required_handler(_request, exc):
         status_code=400,
         content={"detail": exc.detail, "code": "api_key_required"},
     )
+
+
+@app.exception_handler(ServerKeyBudgetExhausted)
+async def _server_key_budget_exhausted_handler(_request, exc):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": exc.detail, "code": exc.code},
+    )
 # Ephemeral by design: credentials live only in this process and are cleared on
 # backend restart.  Worker integration reads private config by opaque id; HTTP
 # responses always call RuntimeSession.public().
@@ -195,6 +209,14 @@ if _web_concurrency > 1:
         "WEB_CONCURRENCY=%s > 1: rate limits, sessions and libraries are "
         "process-local; run a single uvicorn worker.",
         _web_concurrency,
+    )
+
+if allow_server_api_key() and server_key_daily_requests() == 0 and server_key_daily_video_minutes() == 0:
+    logger.warning(
+        "ALLOW_SERVER_API_KEY=true but both server-key daily budgets are "
+        "unlimited (SERVER_KEY_DAILY_REQUESTS=0 and "
+        "SERVER_KEY_DAILY_VIDEO_MINUTES=0); anonymous traffic can drain the "
+        "owner's provider quota without bound."
     )
 
 # Stateless single-call video search and indexing; independent of the

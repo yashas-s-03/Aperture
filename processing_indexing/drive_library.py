@@ -49,7 +49,12 @@ from .quick_demo import (
 )
 from .quick_index import index_video_file
 from .nvr_metadata import extract_time_filter, matches_constraint, parse_filename
-from .runtime_limits import allow_shared_library
+from .runtime_limits import (
+    allow_server_api_key,
+    allow_shared_library,
+    server_key_daily_video_minutes,
+)
+from .server_key_budget import charge_server_key_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +290,10 @@ def index_drive_folder(
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)
                 duration = probe_duration(local)
+                if not api_key and allow_server_api_key():
+                    charge_server_key_minutes(
+                        duration / 60.0, server_key_daily_video_minutes()
+                    )
                 check_video_duration(duration)
                 meta = parse_filename(item["name"])
                 result = index_video_file(

@@ -117,6 +117,18 @@ def allow_shared_library() -> bool:
     return _bool_env("ALLOW_SHARED_LIBRARY", False)
 
 
+def server_key_daily_requests() -> int:
+    """Requests served with the server key per UTC day. ``0`` = unlimited."""
+
+    return _int_env("SERVER_KEY_DAILY_REQUESTS", 0)
+
+
+def server_key_daily_video_minutes() -> int:
+    """Video minutes processed with the server key per UTC day. ``0`` = unlimited."""
+
+    return _int_env("SERVER_KEY_DAILY_VIDEO_MINUTES", 0)
+
+
 def log_level() -> str:
     """Root log level name. Default ``INFO``."""
 

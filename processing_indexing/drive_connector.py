@@ -21,7 +21,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException
 
-from .runtime_limits import allow_server_api_key
+from .runtime_limits import allow_server_api_key, server_key_daily_requests
+from .server_key_budget import check_server_key_request
 from .upload_guard import UploadTooLargeError, copy_upload_limited
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ def drive_api_key(supplied: str | None) -> str:
             "GEMINI_API_KEY", ""
         ).strip()
         if key:
+            check_server_key_request(server_key_daily_requests())
             return key
 
     detail = "No Google API key available for Drive access."

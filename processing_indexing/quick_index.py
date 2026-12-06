@@ -39,6 +39,8 @@ from .quick_demo import (
     resolve_api_key,
     save_upload,
 )
+from .server_key_budget import charge_server_key_minutes
+from .runtime_limits import allow_server_api_key, server_key_daily_video_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -301,6 +303,10 @@ def quick_index(
         raise HTTPException(status_code=400, detail="The uploaded video was empty.")
 
     duration = probe_duration(source)
+    if not api_key and allow_server_api_key():
+        charge_server_key_minutes(
+            duration / 60.0, server_key_daily_video_minutes()
+        )
     try:
         check_video_duration(duration)
     except HTTPException:
