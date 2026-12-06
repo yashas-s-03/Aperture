@@ -40,7 +40,7 @@ _encode_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="encode"
 
 
 def _load_xclip():
-    import torch
+    import torch  # noqa: F401 - load the backend before transformers probes for it
     from transformers import AutoTokenizer, XCLIPModel
 
     t0 = time.time()
@@ -54,7 +54,7 @@ def _load_xclip():
 
 
 def _load_clap():
-    import torch
+    import torch  # noqa: F401 - load the backend before transformers probes for it
     from transformers import AutoTokenizer, ClapModel
 
     t0 = time.time()

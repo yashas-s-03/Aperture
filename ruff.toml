@@ -1,0 +1,11 @@
+# Lint gate: real errors only.
+#
+# F covers pyflakes (undefined names, unused imports, f-strings, etc.) and E9
+# covers syntax and runtime-adjacent errors (late-binding closures, invalid
+# comparisons). Style and modernization rules are deliberately left out so
+# `ruff check` stays a correctness gate rather than a mass rewrite.
+target-version = "py311"
+line-length = 88
+
+[lint]
+select = ["F", "E9"]

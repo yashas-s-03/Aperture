@@ -19,7 +19,7 @@ candidate window.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
 import time
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
