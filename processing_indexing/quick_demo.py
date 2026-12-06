@@ -352,6 +352,14 @@ def _prompt(query: str) -> str:
     )
 
 
+class ApiKeyRequiredError(HTTPException):
+    """Raised when a request needs an API key but none is available."""
+
+    def __init__(self, detail: str):
+        self.code = "api_key_required"
+        super().__init__(status_code=400, detail=detail)
+
+
 def resolve_api_key(supplied: str | None, model: str = "") -> str:
     """Find a key for whichever provider the selected model belongs to.
 
@@ -379,7 +387,7 @@ def resolve_api_key(supplied: str | None, model: str = "") -> str:
         detail += " The server's key is disabled (set ALLOW_SERVER_API_KEY=true to use it)."
     else:
         detail += f" Or set {variable} in the backend environment."
-    raise HTTPException(status_code=400, detail=detail)
+    raise ApiKeyRequiredError(detail)
 
 
 def _cut_clip(source: Path, start: float, end: float, destination: Path) -> bool:

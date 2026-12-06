@@ -79,3 +79,48 @@ jobs:
           npm run lint
           npm run typecheck
           npm run build
+
+  docker-smoke:
+    name: Docker image smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build the API image
+        run: docker build -t aperture:smoke .
+
+      - name: Run the image with no keys
+        id: run
+        run: |
+          CID=$(docker run -d -p 127.0.0.1:8000:8000 aperture:smoke)
+          echo "cid=$CID" >> "$GITHUB_OUTPUT"
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' "$CID" 2>/dev/null || true)
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "Container did not become healthy."
+          docker logs "$CID" || true
+          exit 1
+
+      - name: Assert healthy endpoints
+        run: |
+          # /api/runtime/profiles is 200 (server keys are off by default)
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/runtime/profiles)
+          test "$code" = "200"
+          # Console routes are off in the image.
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/processing/jobs)
+          test "$code" = "404"
+          # No key -> 400 with code: api_key_required (key is resolved before
+          # the upload is read, so any file works).
+          printf 'x' > /tmp/dummy.mp4
+          body=$(curl -s -X POST http://127.0.0.1:8000/api/quick/search -F video=@/tmp/dummy.mp4)
+          test "$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("code",""))')" = "api_key_required"
+
+      - name: Assert non-root user and no torch
+        run: |
+          test "$(docker run --rm aperture:smoke id -u)" != "0"
+          ! docker run --rm aperture:smoke python -c "import torch"
+
