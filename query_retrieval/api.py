@@ -31,7 +31,7 @@ from query_retrieval.models import (
     VerifyRequest,
     VerifyResponse,
 )
-from query_retrieval.qdrant_client import (
+from query_retrieval.qdrant_access import (
     QdrantSearchError,
     search_audio,
     search_caption,

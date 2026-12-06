@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from query_retrieval import api, config, encoders
 from query_retrieval.merge_windows import merge_windows
 from query_retrieval.models import FusedHit, WindowPayload
-from query_retrieval.qdrant_client import (
+from query_retrieval.qdrant_access import (
     connect_qdrant,
     create_collection,
     search_audio,

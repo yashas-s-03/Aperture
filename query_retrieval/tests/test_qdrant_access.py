@@ -1,4 +1,4 @@
-"""Unit tests for qdrant_client.py against seeded dummy data.
+"""Unit tests for qdrant_access.py against seeded dummy data.
 
 Requires a running Qdrant instance (see QDRANT_HOST/QDRANT_PORT env vars).
 """
@@ -7,7 +7,7 @@ import random
 import pytest
 
 from query_retrieval import config
-from query_retrieval.qdrant_client import (
+from query_retrieval.qdrant_access import (
     connect_qdrant,
     create_collection,
     search_audio,

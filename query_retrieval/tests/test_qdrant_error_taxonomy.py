@@ -8,7 +8,7 @@ of an empty result set that looks like "no matches".
 import pytest
 from qdrant_client.http.exceptions import UnexpectedResponse
 
-from query_retrieval import qdrant_client as qdrant
+from query_retrieval import qdrant_access as qdrant
 
 
 class _FakeClient:
