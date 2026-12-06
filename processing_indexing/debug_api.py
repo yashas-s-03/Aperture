@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from io import BytesIO
 import math
 import mimetypes
 import os
@@ -27,7 +26,7 @@ from query_retrieval.models import (
 )
 
 from .config import Settings
-from .debug_jobs import JobManager, sanitize
+from .debug_jobs import JobManager, TERMINAL_JOB_STATUSES, sanitize
 from .library import (
     LibraryReadError,
     collection_health,
@@ -39,7 +38,7 @@ from .library import (
 )
 from .preflight import model_statuses
 from .probe import VideoProbeError
-from .upload_guard import UploadTooLargeError, copy_upload_limited
+from .upload_guard import UploadTooLargeError
 from .quick_demo import router as quick_demo_router
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
@@ -64,19 +63,6 @@ app = FastAPI(title="Processing Debug API")
 logger = logging.getLogger(__name__)
 configure_logging()
 
-# Statuses after which no further job event can arrive. "completed" is what
-# the api-gemini pipeline reports; the RunStatus spellings cover the local
-# pipeline. Keep both so the SSE consumer never waits on a finished job.
-TERMINAL_JOB_STATUSES = frozenset(
-    {
-        "complete",
-        "completed",
-        "completed_with_errors",
-        "partial",
-        "failed",
-        "cancelled",
-    }
-)
 MULTIPART_PARSE_ERROR = "There was an error parsing the body"
 # Starlette changed this detail string across releases; recognise both so the
 # actionable recovery message survives a dependency upgrade.
@@ -459,14 +445,14 @@ async def create_job(video: UploadFile = File(...), configuration: str = Form("{
             if session.profile.id != config.get("profile_id"):
                 raise ValueError("Runtime session profile does not match the indexing job")
             config = _normalize_api_job_configuration(config, session)
-        buffer = BytesIO()
+        # Stream the upload straight into the job directory instead of holding
+        # it in a BytesIO first (a large upload would otherwise double in RAM).
         try:
-            copy_upload_limited(video.file, buffer)
+            job = manager.create(video.filename or "", video.file, config)
         except UploadTooLargeError as exc:
             raise HTTPException(413, str(exc)) from exc
         finally:
             await video.close()
-        job = manager.create(video.filename or "", buffer.getvalue(), config)
         return job.public()
     except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc))

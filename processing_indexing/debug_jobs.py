@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -11,12 +12,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO
 
 from .config import Settings
 from .models import VLMDescription
 from .preflight import model_statuses
 from .probe import probe_video, stable_video_id
-from .runtime_limits import api_index_concurrency
+from .runtime_limits import api_index_concurrency, job_ttl_minutes, max_retained_jobs
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
 SECRET_KEYS = {
@@ -28,6 +31,20 @@ SECRET_KEYS = {
     "authorization",
 }
 MAX_ACTIVITY_ENTRIES = 400
+MAX_EVENT_ENTRIES = 2000
+
+# Terminal statuses shared with debug_api so the SSE consumer and the job
+# retention logic agree on what a finished job looks like.
+TERMINAL_JOB_STATUSES = frozenset(
+    {
+        "complete",
+        "completed",
+        "completed_with_errors",
+        "partial",
+        "failed",
+        "cancelled",
+    }
+)
 
 
 def summarize_openai_usage(openai_debug):
@@ -112,6 +129,7 @@ class Job:
     cancel_requested: bool = False
     windows: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
+    dropped_events: int = 0
     # Human-readable, structured diagnostics intended for the processing UI.
     # Unlike ``events`` (which is the transport/SSE stream), these records are
     # retained in the status payload and can be rendered as a timeline.
@@ -185,15 +203,33 @@ class JobManager:
         # injected to avoid a debug_api import cycle.
         self._runtime_config_resolver = runtime_config_resolver
 
-    def create(self, filename: str, data: bytes, config: dict) -> Job:
+        # Sweep orphan job directories left behind by a previous run when a
+        # TTL is configured. Active, tracked jobs are never touched.
+        if job_ttl_minutes() > 0:
+            self._sweep_stale_job_directories()
+
+    def create(self, filename: str, source: BinaryIO, config: dict) -> Job:
+        """Stream one upload straight into the job directory.
+
+        Nothing is held in memory beyond one read block, so a large upload
+        does not double its size in RAM.  On an oversize upload the partial
+        directory is removed before the error propagates.
+        """
+
         name = safe_filename(filename)
         job_id = uuid.uuid4().hex
         directory = self.root / job_id
         directory.mkdir()
         path = (directory / name).resolve()
         if directory not in path.parents:
+            shutil.rmtree(directory, ignore_errors=True)
             raise ValueError("Unsafe upload path")
-        path.write_bytes(data)
+        try:
+            with path.open("wb") as handle:
+                total = copy_upload_limited(source, handle)
+        except UploadTooLargeError:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         metadata = probe_video(path).model_dump()
         video_id = stable_video_id(path)
         metadata["video_id"] = video_id
@@ -213,7 +249,7 @@ class JobManager:
             "upload",
             "Upload validated and ready to process",
             filename=name,
-            bytes=len(data),
+            bytes=total,
             duration_seconds=metadata.get("duration"),
             container=metadata.get("container"),
             video_codec=metadata.get("codec"),
@@ -228,7 +264,75 @@ class JobManager:
         except KeyError:
             raise KeyError("Job not found")
 
+    def _is_terminal(self, job: Job) -> bool:
+        return job.status in TERMINAL_JOB_STATUSES
+
+    def _job_dir_is_safe(self, directory: Path) -> bool:
+        """Only delete directories we created inside the jobs root."""
+        try:
+            resolved = directory.resolve()
+        except OSError:
+            return False
+        if resolved != self.root and self.root not in resolved.parents:
+            return False
+        return resolved.name.isalnum() and len(resolved.name) == 32
+
+    def _evict_retained_jobs(self) -> None:
+        """Evict the oldest terminal jobs once the retention cap is exceeded.
+
+        Never touches active jobs or directories that do not resolve inside the
+        jobs root with a 32-char hex job id.
+        """
+        limit = max_retained_jobs()
+        if limit <= 0:
+            return
+        with self._lock:
+            terminal = [
+                (job_id, job)
+                for job_id, job in self.jobs.items()
+                if self._is_terminal(job)
+            ]
+            terminal.sort(key=lambda item: item[1].finished_at or 0)
+            while len(terminal) > limit:
+                job_id, job = terminal.pop(0)
+                directory = job.directory
+                if self._job_dir_is_safe(directory):
+                    shutil.rmtree(directory, ignore_errors=True)
+                del self.jobs[job_id]
+
+    def _sweep_stale_job_directories(self) -> None:
+        """Delete orphan job directories older than the TTL at startup.
+
+        Orphan = a directory in the jobs root that is not a tracked job.
+        Active jobs are never swept even if their directory is old.
+        """
+        ttl = job_ttl_minutes()
+        if ttl <= 0:
+            return
+        cutoff = time.time() - ttl * 60
+        tracked = {job.directory for job in self.jobs.values()}
+        try:
+            entries = list(self.root.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.is_dir() or entry in tracked:
+                continue
+            if not self._job_dir_is_safe(entry):
+                continue
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                pass
+
     def _event(self, job: Job, event: str, **details):
+        if len(job.events) >= MAX_EVENT_ENTRIES:
+            # Drop the oldest events so a long-running job cannot grow events
+            # without bound; remember how many were dropped.
+            drop = len(job.events) - MAX_EVENT_ENTRIES + 1
+            del job.events[:drop]
+            job.dropped_events += drop
         job.events.append(
             {
                 "sequence": len(job.events),
@@ -501,6 +605,7 @@ class JobManager:
             self._forget_runtime_credentials(job)
             with self._lock:
                 self._active.discard(job.id)
+            self._evict_retained_jobs()
 
     def _settings(self, job):
         base = Settings.from_env()

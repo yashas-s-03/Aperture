@@ -95,6 +95,18 @@ def api_index_concurrency() -> int:
     return _int_env("API_INDEX_CONCURRENCY", 1, minimum=1)
 
 
+def job_ttl_minutes() -> int:
+    """Finished jobs older than this are swept. ``0`` (default) disables it."""
+
+    return _int_env("JOB_TTL_MINUTES", 0)
+
+
+def max_retained_jobs() -> int:
+    """Maximum finished jobs kept in memory; oldest evicted first. ``0`` disables it."""
+
+    return _int_env("MAX_RETAINED_JOBS", 0)
+
+
 def log_level() -> str:
     """Root log level name. Default ``INFO``."""
 
