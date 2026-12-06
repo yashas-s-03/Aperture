@@ -268,13 +268,17 @@ def index_video_file(
 
 
 @router.post("/index")
-async def quick_index(
+def quick_index(
     video: UploadFile = File(...),
     language: str = Form(""),
     api_key: str | None = Form(None),
     model: str | None = Form(None),
 ) -> dict[str, Any]:
-    """Segment one video into indexed windows with a single model call."""
+    """Segment one video into indexed windows with a single model call.
+
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call is blocking network I/O and must never stall other requests.
+    """
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = resolve_api_key(api_key, resolved_model)
@@ -292,7 +296,7 @@ async def quick_index(
         shutil.rmtree(workspace, ignore_errors=True)
         raise
     finally:
-        await video.close()
+        video.file.close()
 
     if not source.stat().st_size:
         shutil.rmtree(workspace, ignore_errors=True)

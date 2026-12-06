@@ -522,12 +522,16 @@ def _transcode_to_mp3(source: Path, destination: Path) -> bool:
 
 
 @router.post("/voice-query")
-async def quick_voice_query(
+def quick_voice_query(
     audio: UploadFile = File(...),
     api_key: str | None = Form(None),
     model: str | None = Form(None),
 ) -> dict[str, Any]:
-    """Turn a spoken request into the search text, using the multimodal model."""
+    """Turn a spoken request into the search text, using the multimodal model.
+
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call is blocking network I/O and must never stall other requests.
+    """
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = resolve_api_key(api_key, resolved_model)
@@ -541,7 +545,7 @@ async def quick_voice_query(
         try:
             save_upload(audio, source)
         finally:
-            await audio.close()
+            audio.file.close()
 
         if not source.stat().st_size:
             raise HTTPException(status_code=400, detail="The recording was empty.")
@@ -581,7 +585,7 @@ async def quick_voice_query(
 
 
 @router.post("/search")
-async def quick_search(
+def quick_search(
     video: UploadFile = File(...),
     query: str = Form(""),
     audio: UploadFile | None = File(None),
@@ -593,9 +597,9 @@ async def quick_search(
 ) -> dict[str, Any]:
     """Upload a video and a request; get back playable clips of matching moments.
 
-    The request is either typed text or a spoken recording.  A recording is sent
-    to the model as audio alongside the video, so the model hears it natively;
-    there is no speech-to-text stage in front of it.
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call and chunk scanning are blocking work and must never stall other
+    requests.
     """
 
     normalized_query = (query or "").strip()
@@ -625,7 +629,7 @@ async def quick_search(
         shutil.rmtree(workspace, ignore_errors=True)
         raise
     finally:
-        await video.close()
+        video.file.close()
 
     if not source.stat().st_size:
         shutil.rmtree(workspace, ignore_errors=True)
@@ -643,7 +647,7 @@ async def quick_search(
         try:
             save_upload(audio, raw_audio)
         finally:
-            await audio.close()
+            audio.file.close()
 
         if raw_audio.stat().st_size:
             send_audio = raw_audio
@@ -669,7 +673,7 @@ async def quick_search(
         try:
             save_upload(item, path)
         finally:
-            await item.close()
+            item.file.close()
         if path.stat().st_size:
             extra_media.append((path, _IMAGE_MIME.get(suffix, "image/jpeg")))
             image_count += 1
@@ -682,7 +686,7 @@ async def quick_search(
         try:
             save_upload(reference, path)
         finally:
-            await reference.close()
+            reference.file.close()
         if path.stat().st_size:
             extra_media.append((path, VIDEO_MIME.get(suffix, "video/mp4")))
             reference_used = True
