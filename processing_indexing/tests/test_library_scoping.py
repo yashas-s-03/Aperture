@@ -69,12 +69,14 @@ def test_videos_endpoint_is_scoped_by_the_header():
     other = client.get(
         "/api/quick/library/videos", headers={"X-Library-Id": "browser-b"}
     ).json()
-    anonymous = client.get("/api/quick/library/videos").json()
+    # A missing X-Library-Id is rejected unless ALLOW_SHARED_LIBRARY is on.
+    anonymous = client.get("/api/quick/library/videos")
+    assert anonymous.status_code == 400
+    assert anonymous.json()["code"] == "library_id_required"
 
     assert scoped["total_windows"] == 1
     assert [video["id"] for video in scoped["videos"]] == ["video-a"]
     assert other["videos"] == [] and other["total_windows"] == 0
-    assert anonymous["total_windows"] == 0
 
 
 def test_clear_only_empties_the_calling_library():

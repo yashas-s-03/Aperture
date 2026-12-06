@@ -86,12 +86,15 @@ def test_library_playback_sends_the_key_as_a_header(monkeypatch):
     monkeypatch.setattr(
         drive_library.urllib.request, "urlopen", fake_urlopen
     )
-    drive_library.library_for(None).add(
+    drive_library.library_for("browser-a").add(
         {"id": "video-a", "name": "a.mp4"}, []
     )
     client = TestClient(debug_api.app)
 
-    response = client.get("/api/quick/library/media/video-a")
+    response = client.get(
+        "/api/quick/library/media/video-a",
+        headers={"X-Library-Id": "browser-a"},
+    )
 
     assert response.status_code == 200
     assert response.content == b"playback"

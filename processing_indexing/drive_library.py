@@ -49,6 +49,7 @@ from .quick_demo import (
 )
 from .quick_index import index_video_file
 from .nvr_metadata import extract_time_filter, matches_constraint, parse_filename
+from .runtime_limits import allow_shared_library
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,27 @@ def media_url(library_id: str, video_id: str) -> str:
     return f"/api/quick/library/media/{video}?library={library}"
 
 
+class LibraryIdRequiredError(Exception):
+    """Raised when a Drive request omits the per-browser ``X-Library-Id``."""
+
+
+def require_library_id(library_id: str | None) -> str:
+    """Return a validated library id, or raise :class:`LibraryIdRequiredError`.
+
+    A missing, blank, or whitespace-only id maps to the shared default library
+    only when ``ALLOW_SHARED_LIBRARY=true``; otherwise every Drive request must
+    carry a per-browser id so one visitor cannot read or clear another's data.
+    """
+
+    if allow_shared_library():
+        return normalize_library_id(library_id)
+    text = (library_id or "").strip()
+    if not text:
+        raise LibraryIdRequiredError()
+    return normalize_library_id(library_id)
+
+
+
 
 def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]) -> float:
     """IDF-weighted overlap, length-normalised.
@@ -238,7 +260,7 @@ def index_drive_folder(
 ) -> dict[str, Any]:
     """Download, index, and discard each video in a Drive folder in turn."""
 
-    library = library_for(library_id)
+    library = library_for(require_library_id(library_id))
     folder_id = parse_folder_id(folder)
     drive_key = drive_api_key(api_key)
     resolved_model = (model or "").strip() or DEFAULT_MODEL
@@ -336,7 +358,7 @@ def search_library(
 ) -> dict[str, Any]:
     """Rank stored windows against the query. No model call, no video access."""
 
-    library = library_for(library_id)
+    library = library_for(require_library_id(library_id))
     text = (query or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Enter something to search for.")
@@ -405,7 +427,7 @@ def search_library(
 def list_library(
     library_id: str | None = Header(None, alias="X-Library-Id"),
 ) -> dict[str, Any]:
-    library = library_for(library_id)
+    library = library_for(require_library_id(library_id))
     return {
         "videos": list(library.videos.values()),
         "total_windows": len(library.windows),
@@ -416,7 +438,7 @@ def list_library(
 def clear_library(
     library_id: str | None = Header(None, alias="X-Library-Id"),
 ) -> dict[str, Any]:
-    library_for(library_id).clear()
+    library_for(require_library_id(library_id)).clear()
     return {"cleared": True}
 
 
@@ -434,7 +456,7 @@ def library_media(
     query parameter because an HTML ``<video>`` element cannot send a header.
     """
 
-    scoped = library_for(library if library is not None else library_id)
+    scoped = library_for(require_library_id(library if library is not None else library_id))
     if video_id not in scoped.videos:
         raise HTTPException(status_code=404, detail="Not in the library.")
 

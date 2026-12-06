@@ -47,7 +47,10 @@ from .quick_demo import (
 )
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
-from .drive_library import router as drive_library_router
+from .drive_library import (
+    LibraryIdRequiredError,
+    router as drive_library_router,
+)
 from .request_guard import RequestGuardMiddleware
 from .runtime_limits import configure_logging
 from .runtime_profiles import (
@@ -156,6 +159,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(LibraryIdRequiredError)
+async def _library_id_required_handler(_request, _exc):
+    return JSONResponse(
+        status_code=400,
+        content={
+            "detail": "An X-Library-Id header is required to scope Drive data to one browser.",
+            "code": "library_id_required",
+        },
+    )
 # Ephemeral by design: credentials live only in this process and are cleared on
 # backend restart.  Worker integration reads private config by opaque id; HTTP
 # responses always call RuntimeSession.public().

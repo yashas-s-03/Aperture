@@ -107,6 +107,16 @@ def max_retained_jobs() -> int:
     return _int_env("MAX_RETAINED_JOBS", 0)
 
 
+def allow_shared_library() -> bool:
+    """Whether a missing ``X-Library-Id`` falls back to the shared default library.
+
+    Off by default: every Drive request must carry a per-browser library id, so
+    one visitor cannot read or clear another's indexed videos.
+    """
+
+    return _bool_env("ALLOW_SHARED_LIBRARY", False)
+
+
 def log_level() -> str:
     """Root log level name. Default ``INFO``."""
 

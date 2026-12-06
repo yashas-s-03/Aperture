@@ -92,6 +92,9 @@ rebuild. Invalid or non-positive values fall back to the default.
 | `RUNTIME_SESSION_CAP` | `200` | Maximum live in-memory runtime sessions; the oldest is evicted first. |
 | `API_INDEX_CONCURRENCY` | `1` | Concurrent indexing jobs. Keep at `1` on a small instance. |
 | `LOG_LEVEL` | `INFO` | Root log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+| `JOB_TTL_MINUTES` | `0` (off) | Finished processing jobs older than this are swept; `0` disables it. |
+| `MAX_RETAINED_JOBS` | `0` (off) | Maximum finished jobs kept in memory; oldest evicted first; `0` disables it. |
+| `ALLOW_SHARED_LIBRARY` | `false` | Allow a missing ``X-Library-Id`` to fall back to the shared default library. Off by default; every Drive request must carry a per-browser library id. |
 
 For a public Render deployment behind its proxy, a sensible starting point is:
 
