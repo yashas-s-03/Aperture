@@ -7,6 +7,8 @@ import math
 import mimetypes
 import os
 import re
+import threading
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -39,7 +41,11 @@ from .library import (
 from .preflight import model_statuses
 from .probe import VideoProbeError
 from .upload_guard import UploadTooLargeError
-from .quick_demo import router as quick_demo_router
+from .quick_demo import (
+    router as quick_demo_router,
+    sweep_expired_clips,
+    clip_ttl_minutes,
+)
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
 from .drive_library import router as drive_library_router
@@ -59,7 +65,42 @@ from .runtime_sessions import (
     parse_session_payload,
 )
 
-app = FastAPI(title="Processing Debug API")
+_sweeper_stop: threading.Event | None = None
+_sweeper_thread: threading.Thread | None = None
+
+
+def _sweeper_loop(stop_event: threading.Event) -> None:
+    """Background clip sweeper.
+
+    Runs one sweep at startup, then repeats every ``max(60, CLIP_TTL_MINUTES*6)``
+    seconds.  Deletes only direct children of the clip root older than the TTL,
+    skips symlinks, ignores errors, and stops cleanly when the event is set.
+    """
+
+    interval = max(60, clip_ttl_minutes() * 6)
+    sweep_expired_clips()  # one sweep at startup
+    while not stop_event.wait(interval):
+        sweep_expired_clips()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the clip sweeper on startup and stop it cleanly on shutdown."""
+
+    global _sweeper_stop, _sweeper_thread
+    _sweeper_stop = threading.Event()
+    _sweeper_thread = threading.Thread(
+        target=_sweeper_loop, args=(_sweeper_stop,), daemon=True
+    )
+    _sweeper_thread.start()
+    try:
+        yield
+    finally:
+        _sweeper_stop.set()
+        _sweeper_thread.join(timeout=5)
+
+
+app = FastAPI(title="Processing Debug API", lifespan=lifespan)
 logger = logging.getLogger(__name__)
 configure_logging()
 

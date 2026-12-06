@@ -38,7 +38,6 @@ from .quick_demo import (
     probe_duration,
     resolve_api_key,
     save_upload,
-    sweep_expired_clips,
 )
 
 logger = logging.getLogger(__name__)
@@ -282,7 +281,6 @@ def quick_index(
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = resolve_api_key(api_key, resolved_model)
-    sweep_expired_clips()
 
     request_id = uuid.uuid4().hex
     workspace = CLIP_ROOT / f"index_{request_id}"
