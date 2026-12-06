@@ -58,6 +58,11 @@ from .runtime_sessions import (
 app = FastAPI(title="Processing Debug API")
 logger = logging.getLogger(__name__)
 MULTIPART_PARSE_ERROR = "There was an error parsing the body"
+# Starlette changed this detail string across releases; recognise both so the
+# actionable recovery message survives a dependency upgrade.
+_MULTIPART_PARSE_DETAILS = frozenset(
+    {MULTIPART_PARSE_ERROR, "Invalid multipart data."}
+)
 MULTIPART_RECOVERY_MESSAGE = (
     "The upload could not be read. Re-select the video and retry, keeping this page open until the upload completes."
 )
@@ -235,7 +240,7 @@ async def friendly_upload_parse_error(request: Request, exc: StarletteHTTPExcept
     if (
         request.url.path == "/api/processing/jobs"
         and exc.status_code == 400
-        and exc.detail == MULTIPART_PARSE_ERROR
+        and exc.detail in _MULTIPART_PARSE_DETAILS
     ):
         cause = type(exc.__cause__).__name__ if exc.__cause__ else "unknown"
         logger.warning("Processing upload multipart parse failed (cause=%s)", cause)
