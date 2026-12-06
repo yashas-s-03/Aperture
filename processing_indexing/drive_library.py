@@ -29,7 +29,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .drive_connector import fetch_drive_file, list_drive_videos, parse_folder_id, _api_key
@@ -153,6 +153,54 @@ class Library:
 
 LIBRARY = Library()
 
+_DEFAULT_LIBRARY_ID = "default"
+_MAX_LIBRARIES = 256
+_LIBRARIES: dict[str, Library] = {_DEFAULT_LIBRARY_ID: LIBRARY}
+_LIBRARIES_LOCK = threading.Lock()
+
+
+def normalize_library_id(value: str | None) -> str:
+    """Clamp a caller-supplied library id to a safe, bounded key.
+
+    An absent or blank id maps to the shared default library, which keeps the
+    pre-scoping behaviour for scripts and the test suite.
+    """
+
+    text = (value or "").strip()
+    return text[:128] if text else _DEFAULT_LIBRARY_ID
+
+
+def library_for(library_id: str | None) -> Library:
+    """Return the index for one browser, creating it lazily.
+
+    The registry is bounded so a client cannot grow it without limit by sending
+    fresh ids; the oldest library is evicted once the cap is reached.
+    """
+
+    key = normalize_library_id(library_id)
+    with _LIBRARIES_LOCK:
+        library = _LIBRARIES.get(key)
+        if library is None:
+            library = Library()
+            _LIBRARIES[key] = library
+            while len(_LIBRARIES) > _MAX_LIBRARIES:
+                oldest = next(iter(_LIBRARIES))
+                if oldest == _DEFAULT_LIBRARY_ID:
+                    # Re-insert the default at the tail and evict the next one.
+                    _LIBRARIES[_DEFAULT_LIBRARY_ID] = _LIBRARIES.pop(oldest)
+                    continue
+                del _LIBRARIES[oldest]
+        return library
+
+
+def media_url(library_id: str, video_id: str) -> str:
+    """Relative playback URL that carries the owning library id."""
+
+    library = urllib.parse.quote(normalize_library_id(library_id), safe="")
+    video = urllib.parse.quote(video_id, safe="")
+    return f"/api/quick/library/media/{video}?library={library}"
+
+
 
 def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]) -> float:
     """IDF-weighted overlap, length-normalised.
@@ -179,9 +227,11 @@ def index_drive_folder(
     api_key: str | None = Form(None),
     model: str | None = Form(None),
     max_videos: int = Form(10),
+    library_id: str | None = Header(None, alias="X-Library-Id"),
 ) -> dict[str, Any]:
     """Download, index, and discard each video in a Drive folder in turn."""
 
+    library = library_for(library_id)
     folder_id = parse_folder_id(folder)
     drive_key = _api_key(api_key)
     resolved_model = (model or "").strip() or DEFAULT_MODEL
@@ -236,7 +286,7 @@ def index_drive_folder(
                 for window in windows:
                     window.tokens = Counter(tokenize(window.searchable_text()))
 
-                LIBRARY.add(
+                library.add(
                     {
                         "id": item["id"],
                         "name": item["name"],
@@ -264,20 +314,25 @@ def index_drive_folder(
         "folder_id": folder_id,
         "indexed": indexed,
         "failed": failures,
-        "total_windows": len(LIBRARY.windows),
-        "total_videos": len(LIBRARY.videos),
+        "total_windows": len(library.windows),
+        "total_videos": len(library.videos),
         "model": resolved_model,
     }
 
 
 @router.post("/search")
-def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, Any]:
+def search_library(
+    query: str = Form(...),
+    top_k: int = Form(8),
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
     """Rank stored windows against the query. No model call, no video access."""
 
+    library = library_for(library_id)
     text = (query or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Enter something to search for.")
-    if not LIBRARY.windows:
+    if not library.windows:
         return {"query": text, "results": [], "searched_windows": 0, "note": "library is empty"}
 
     # Pull "tuesday afternoon" / "CAM02" out before scoring, so the literal
@@ -285,7 +340,7 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
     text, constraint = extract_time_filter(text, datetime.now())
     candidates = [
         window
-        for window in LIBRARY.windows
+        for window in library.windows
         if matches_constraint(window.recorded_at, window.camera, constraint)
     ]
     if not text.strip():
@@ -296,19 +351,19 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
             payload = window.public()
             payload["score"] = 1.0
             payload["relative"] = 1.0
-            payload["media_url"] = f"/api/quick/library/media/{window.video_id}"
+            payload["media_url"] = media_url(library_id or "", window.video_id)
             results.append(payload)
         return {
             "query": query,
             "filter": constraint,
             "results": results,
-            "searched_windows": len(LIBRARY.windows),
+            "searched_windows": len(library.windows),
             "matched_windows": len(candidates),
         }
 
     query_tokens = tokenize(text)
-    frequency = LIBRARY.document_frequency()
-    total = len(LIBRARY.windows) or 1
+    frequency = library.document_frequency()
+    total = len(library.windows) or 1
     idf = {
         token: math.log(1 + total / (1 + frequency.get(token, 0)))
         for token in set(query_tokens)
@@ -325,7 +380,7 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
         payload["score"] = round(score, 5)
         # Relative to the top hit, so the bar reads as ranking not probability.
         payload["relative"] = round(score / best, 3) if best else 0.0
-        payload["media_url"] = f"/api/quick/library/media/{window.video_id}"
+        payload["media_url"] = media_url(library_id or "", window.video_id)
         results.append(payload)
 
     return {
@@ -333,35 +388,46 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
         "effective_query": text,
         "filter": constraint,
         "results": results,
-        "searched_windows": len(LIBRARY.windows),
+        "searched_windows": len(library.windows),
         "matched_windows": len(scored),
     }
 
 
 @router.get("/videos")
-def list_library() -> dict[str, Any]:
+def list_library(
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
+    library = library_for(library_id)
     return {
-        "videos": list(LIBRARY.videos.values()),
-        "total_windows": len(LIBRARY.windows),
+        "videos": list(library.videos.values()),
+        "total_windows": len(library.windows),
     }
 
 
 @router.post("/clear")
-def clear_library() -> dict[str, Any]:
-    LIBRARY.clear()
+def clear_library(
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
+    library_for(library_id).clear()
     return {"cleared": True}
 
 
 @router.get("/media/{video_id}")
-def library_media(video_id: str) -> StreamingResponse:
+def library_media(
+    video_id: str,
+    library: str | None = None,
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> StreamingResponse:
     """Stream one indexed video from Drive on demand.
 
     Nothing is cached locally: the file was deleted after indexing, so playback
-    fetches it fresh. Only videos in the library are reachable, so this cannot
-    be used to proxy arbitrary Drive ids.
+    fetches it fresh. Only videos in the caller's library are reachable, so this
+    cannot be used to proxy arbitrary Drive ids. The library id is accepted as a
+    query parameter because an HTML ``<video>`` element cannot send a header.
     """
 
-    if video_id not in LIBRARY.videos:
+    scoped = library_for(library if library is not None else library_id)
+    if video_id not in scoped.videos:
         raise HTTPException(status_code=404, detail="Not in the library.")
 
     key = _api_key(None)

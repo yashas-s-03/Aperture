@@ -57,6 +57,25 @@ function writeLocal(key: string, value: string) {
   broadcast()
 }
 
+const LIBRARY_ID_KEY = 'footageask:library-id'
+
+/**
+ * Stable per-browser library id, generated once with crypto.randomUUID().
+ *
+ * The backend keys its in-memory Drive index by this value, so one visitor
+ * cannot search, watch, or clear another visitor's indexed videos.
+ */
+export function getLibraryId(): string {
+  const stored = readLocal(LIBRARY_ID_KEY, '')
+  if (stored) return stored
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `lib-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  writeLocal(LIBRARY_ID_KEY, generated)
+  return generated
+}
+
 /** Shared subscription so every hook below reacts to the same change event. */
 function useStoredValue(read: () => string, write: (value: string) => void) {
   const [value, setValue] = useState('')

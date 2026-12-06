@@ -8,6 +8,7 @@ import {
   getIndexModel,
   keyForModel,
   getConnectorField,
+  getLibraryId,
   QUERY_MODELS,
   INDEX_MODELS,
 } from './settings'
@@ -349,6 +350,7 @@ export async function indexDriveFolder(
   try {
     res = await fetch(`${API_BASE_URL}/api/quick/library/index-drive`, {
       method: 'POST',
+      headers: { 'X-Library-Id': getLibraryId() },
       body,
       signal,
     })
@@ -393,7 +395,11 @@ export async function searchLibrary(query: string): Promise<{
 }> {
   const body = new FormData()
   body.append('query', query)
-  const res = await fetch(`${API_BASE_URL}/api/quick/library/search`, { method: 'POST', body })
+  const res = await fetch(`${API_BASE_URL}/api/quick/library/search`, {
+    method: 'POST',
+    headers: { 'X-Library-Id': getLibraryId() },
+    body,
+  })
   if (!res.ok) throw new SearchApiError(await res.text())
   return res.json()
 }
