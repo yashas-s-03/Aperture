@@ -44,6 +44,7 @@ from .quick_demo import router as quick_demo_router
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
 from .drive_library import router as drive_library_router
+from .runtime_limits import configure_logging
 from .runtime_profiles import (
     RuntimeProfileError,
     get_profile,
@@ -60,6 +61,7 @@ from .runtime_sessions import (
 
 app = FastAPI(title="Processing Debug API")
 logger = logging.getLogger(__name__)
+configure_logging()
 
 # Statuses after which no further job event can arrive. "completed" is what
 # the api-gemini pipeline reports; the RunStatus spellings cover the local

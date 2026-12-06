@@ -7,6 +7,7 @@ fall back to the documented default rather than failing the request path.
 """
 from __future__ import annotations
 
+import logging
 import os
 
 _MEGABYTE = 1024 * 1024
@@ -99,3 +100,14 @@ def log_level() -> str:
 
     value = os.environ.get("LOG_LEVEL", "INFO").strip().upper()
     return value or "INFO"
+
+
+def configure_logging() -> None:
+    """Apply ``LOG_LEVEL`` to the root logger.
+
+    Module-level loggers inherit this level. An unknown name degrades to INFO
+    rather than raising during process start.
+    """
+
+    level = getattr(logging, log_level(), logging.INFO)
+    logging.getLogger().setLevel(level if isinstance(level, int) else logging.INFO)
