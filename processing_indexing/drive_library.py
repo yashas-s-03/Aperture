@@ -32,7 +32,13 @@ from typing import Any
 from fastapi import APIRouter, Form, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from .drive_connector import fetch_drive_file, list_drive_videos, parse_folder_id, _api_key
+from .drive_connector import (
+    _api_key,
+    _auth_request,
+    fetch_drive_file,
+    list_drive_videos,
+    parse_folder_id,
+)
 from .quick_demo import (
     _CLIP_ROOT,
     _check_video_duration,
@@ -431,13 +437,11 @@ def library_media(
         raise HTTPException(status_code=404, detail="Not in the library.")
 
     key = _api_key(None)
-    query = urllib.parse.urlencode(
-        {"alt": "media", "key": key, "supportsAllDrives": "true"}
-    )
+    query = urllib.parse.urlencode({"alt": "media", "supportsAllDrives": "true"})
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(video_id)}?{query}"
 
     try:
-        upstream = urllib.request.urlopen(url, timeout=600)
+        upstream = urllib.request.urlopen(_auth_request(url, key), timeout=600)
     except urllib.error.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Drive refused playback ({exc.code}).") from exc
     except (urllib.error.URLError, TimeoutError) as exc:

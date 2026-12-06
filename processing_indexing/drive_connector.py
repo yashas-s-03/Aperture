@@ -74,9 +74,21 @@ def _api_key(supplied: str | None) -> str:
     raise HTTPException(status_code=400, detail=detail)
 
 
-def _get(url: str, timeout: int = 60) -> bytes:
+def _auth_request(url: str, api_key: str) -> urllib.request.Request:
+    """Build a Drive request with the key in a header, never the URL.
+
+    Query-string keys leak into exception text, logs, and proxy records. Google
+    accepts ``X-Goog-Api-Key``, so nothing secret belongs in the URL.
+    """
+
+    return urllib.request.Request(url, headers={"X-Goog-Api-Key": api_key})
+
+
+def _get(url: str, api_key: str, timeout: int = 60) -> bytes:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(
+            _auth_request(url, api_key), timeout=timeout
+        ) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
@@ -113,10 +125,11 @@ def list_drive_videos(*, folder: str, api_key: str) -> dict[str, object]:
             "pageSize": "100",
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
-            "key": key,
         }
     )
-    payload = json.loads(_get(f"https://www.googleapis.com/drive/v3/files?{query}"))
+    payload = json.loads(
+        _get(f"https://www.googleapis.com/drive/v3/files?{query}", key)
+    )
 
     files = []
     for item in payload.get("files", []):
@@ -147,10 +160,12 @@ def list_drive_videos_route(
 def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
     """Download one Drive file to disk."""
 
-    query = urllib.parse.urlencode({"alt": "media", "key": api_key, "supportsAllDrives": "true"})
+    query = urllib.parse.urlencode({"alt": "media", "supportsAllDrives": "true"})
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?{query}"
     try:
-        with urllib.request.urlopen(url, timeout=600) as response, destination.open("wb") as handle:
+        with urllib.request.urlopen(
+            _auth_request(url, api_key), timeout=600
+        ) as response, destination.open("wb") as handle:
             try:
                 copy_upload_limited(response, handle)
             except UploadTooLargeError as exc:
