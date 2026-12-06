@@ -12,9 +12,8 @@ WORKDIR /app
 
 # Only the API dependencies. The heavy local-model requirements
 # (requirements-processing.txt) are not needed for the API-based path.
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir google-genai "uvicorn[standard]"
+COPY requirements-api.txt ./
+RUN pip install --no-cache-dir -r requirements-api.txt
 
 COPY processing_indexing ./processing_indexing
 COPY query_retrieval ./query_retrieval
