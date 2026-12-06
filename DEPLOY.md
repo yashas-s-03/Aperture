@@ -141,6 +141,47 @@ curl https://your-backend.example.com/api/runtime/profiles
 Then open the Vercel URL and run a search. If the browser console shows a CORS
 error, `ALLOWED_ORIGINS` does not match your actual Vercel origin.
 
+## 6. Production checklist
+
+### Render (backend) — set in the dashboard → Environment Variables
+
+| Variable | Set to | Consequence if unset |
+|---|---|---|
+| `ALLOW_SERVER_API_KEY` | `true` for a shared-key demo | Anonymous requests get `400` naming the switch; no key is spent. **Required** unless every visitor pastes a key. |
+| `GEMINI_API_KEY` | your key | Shared-key requests fail; Drive falls back to it. |
+| `ALLOWED_ORIGINS` | `https://your-app.vercel.app` | Only `localhost` + `*.vercel.app` pass CORS; a custom domain fails. |
+| `MAX_UPLOAD_MB` | `200` (≤1 GB RAM) | Defaults to `700`; a single request can hold ~2× the file in RAM and OOM a small instance. |
+| `MAX_CONCURRENT_HEAVY_REQUESTS` | `2` | Defaults to `2`; one client can exhaust RAM/quota without it. |
+| `RATE_LIMIT_PER_MINUTE` | `30` | Defaults to `0` (unlimited). |
+| `TRUST_PROXY_HEADERS` | `true` behind Render | Every visitor appears to be the proxy IP; rate limits become global. |
+| `LOG_LEVEL` | `INFO` | Defaults to `INFO`. |
+
+The image sets `ENABLE_CONSOLE_ROUTES=false` and runs a single uvicorn worker
+(`--workers 1`); do not override `WEB_CONCURRENCY > 1`, because rate limits,
+sessions and libraries are process-local.
+
+**Health-check path:** `GET /api/runtime/profiles` (200 when healthy).
+
+**What a restart/redeploy wipes:** every in-memory Drive library, every
+processing job, every runtime session, and all generated clips. Clients must
+re-index after a redeploy.
+
+**Recommended `MAX_UPLOAD_MB`:** `200` for instances up to 1 GB RAM; `700` only
+if the host allows large request bodies and has the RAM.
+
+**Rollback:** revert the Docker image tag/commit and redeploy; the previous
+image is still available until the new one is confirmed healthy. There is no
+database migration because state is ephemeral.
+
+### Vercel (frontend) — set in the dashboard → Environment Variables
+
+| Variable | Set to | Consequence if unset |
+|---|---|---|
+| `VITE_SEARCH_API_URL` | `https://your-backend.onrender.com` | Browser calls `http://localhost:8000`; every request fails. |
+
+No trailing slash; must be HTTPS (mixed-content blocking otherwise). This is
+inlined at **build** time, so redeploy the frontend after changing it.
+
 ## Known constraints in production
 
 - **Cold starts.** Render's free tier sleeps after inactivity; the first
