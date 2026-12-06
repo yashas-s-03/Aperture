@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from datetime import datetime, timedelta
 from collections import Counter
 from dataclasses import dataclass, field
@@ -243,8 +244,8 @@ def index_drive_folder(
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     model_key = resolve_api_key(None, resolved_model)
 
-    listing = list_drive_videos(folder=folder_id, api_key=drive_key)
-    files = listing["files"][: max(1, min(int(max_videos), 50))]
+    listing = list_drive_videos(folder=folder_id, api_key=drive_key, max_videos=max_videos)
+    files = listing["files"]
     if not files:
         raise HTTPException(status_code=400, detail="No videos found in that folder.")
 
@@ -256,7 +257,8 @@ def index_drive_folder(
 
     try:
         for item in files:
-            local = workspace / f"{item['id']}.mp4"
+            ext = Path(item.get("name", "")).suffix or ".mp4"
+            local = workspace / f"{item['id']}{ext}"
             try:
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)

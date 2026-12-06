@@ -112,39 +112,54 @@ def _get(url: str, api_key: str, timeout: int = 60) -> bytes:
         raise HTTPException(status_code=502, detail=f"Could not reach Drive: {exc}") from exc
 
 
-def list_drive_videos(*, folder: str, api_key: str) -> dict[str, object]:
-    """List the video files in a link-shared Drive folder."""
+def list_drive_videos(*, folder: str, api_key: str, max_videos: int = 50) -> dict[str, object]:
+    """List the video files in a link-shared Drive folder.
+
+    Follows ``nextPageToken`` until either the folder is exhausted or
+    ``max_videos`` videos have been collected, so folders with more than one
+    page of results are not silently truncated.
+    """
 
     folder_id = parse_folder_id(folder)
     key = api_key
+    max_videos = max(1, min(int(max_videos), 1000))
 
-    query = urllib.parse.urlencode(
-        {
-            "q": f"'{folder_id}' in parents and trashed = false",
-            "fields": "files(id,name,mimeType,size,videoMediaMetadata/durationMillis)",
-            "pageSize": "100",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-    )
-    payload = json.loads(
-        _get(f"https://www.googleapis.com/drive/v3/files?{query}", key)
-    )
-
-    files = []
-    for item in payload.get("files", []):
-        if not str(item.get("mimeType", "")).startswith(VIDEO_MIME_PREFIX):
-            continue
-        millis = (item.get("videoMediaMetadata") or {}).get("durationMillis")
-        files.append(
+    files: list[dict[str, object]] = []
+    page_token: str | None = None
+    while len(files) < max_videos:
+        query = urllib.parse.urlencode(
             {
-                "id": item.get("id"),
-                "name": item.get("name"),
-                "mime_type": item.get("mimeType"),
-                "size_bytes": int(item["size"]) if str(item.get("size", "")).isdigit() else None,
-                "duration_seconds": round(int(millis) / 1000, 1) if millis else None,
+                "q": f"'{folder_id}' in parents and trashed = false",
+                "fields": "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata/durationMillis)",
+                "pageSize": "100",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+                **({"pageToken": page_token} if page_token else {}),
             }
         )
+        payload = json.loads(
+            _get(f"https://www.googleapis.com/drive/v3/files?{query}", key)
+        )
+
+        for item in payload.get("files", []):
+            if not str(item.get("mimeType", "")).startswith(VIDEO_MIME_PREFIX):
+                continue
+            millis = (item.get("videoMediaMetadata") or {}).get("durationMillis")
+            files.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
+                    "mime_type": item.get("mimeType"),
+                    "size_bytes": int(item["size"]) if str(item.get("size", "")).isdigit() else None,
+                    "duration_seconds": round(int(millis) / 1000, 1) if millis else None,
+                }
+            )
+            if len(files) >= max_videos:
+                break
+
+        page_token = payload.get("nextPageToken")
+        if not page_token:
+            break
 
     return {"folder_id": folder_id, "count": len(files), "files": files}
 
