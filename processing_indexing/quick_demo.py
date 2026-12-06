@@ -683,7 +683,7 @@ async def quick_search(
 
         runtime = GoogleGenAIRuntime(api_key=resolved_key)
 
-        def scan(chunk: Chunk) -> list[dict[str, Any]]:
+        def scan(chunk: Chunk) -> list[dict[str, Any]] | None:
             chunk_prompt = (
                 build_search_prompt(
                     query=normalized_query,
@@ -706,9 +706,10 @@ async def quick_search(
                     operation_name="quick_search_chunk",
                 )
             except GeminiRuntimeError as exc:
-                # One bad chunk should not lose the rest of the video.
+                # One bad chunk should not lose the rest of the video, but it
+                # must be counted: the summary cannot claim full coverage.
                 logger.warning("chunk at %.1fs failed: %s", chunk.offset_seconds, exc)
-                return []
+                return None
             found = _coerce_moments(chunk_payload, chunk.duration_seconds)
             # Offsets are exact arithmetic, not the model's estimate.
             for item in found:
@@ -719,7 +720,23 @@ async def quick_search(
         with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as pool:
             per_chunk = list(pool.map(scan, chunks))
 
-        collected = [item for group in per_chunk for item in group]
+        failed_chunks = sum(1 for group in per_chunk if group is None)
+        if failed_chunks == len(chunks):
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "The provider could not scan any part of this video. "
+                    "Try again, or use a shorter video."
+                ),
+            )
+        scanned_chunks = len(chunks) - failed_chunks
+        collected = [
+            item
+            for group in per_chunk
+            if group is not None
+            for item in group
+        ]
         collected.sort(key=lambda item: item["confidence"], reverse=True)
 
         # Overlapping chunks can surface the same event twice.
@@ -735,19 +752,33 @@ async def quick_search(
                 break
         moments.sort(key=lambda item: item["start"])
 
+        coverage = (
+            f"Scanned all {len(chunks)} video sections"
+            if not failed_chunks
+            else f"Scanned {scanned_chunks} of {len(chunks)} video sections "
+            f"({failed_chunks} could not be scanned)"
+        )
         if moments:
             found = ", ".join(
                 f"{item['start']:.0f}s" for item in moments[:MAX_MOMENTS]
             )
-            summary = f"Scanned the full {duration:.0f}s video and found {len(moments)} matching section(s), at {found}."
+            summary = (
+                f"{coverage} and found {len(moments)} matching section(s), at {found}."
+            )
+        elif failed_chunks:
+            summary = (
+                f"{coverage}; no matching sections were found in the parts that "
+                "could be scanned."
+            )
         else:
-            summary = f"Scanned the full {duration:.0f}s video and found no matching sections."
+            summary = f"{coverage} and found no matching sections."
         payload = {"summary": summary}
         diagnostics_payload = {
             "model": resolved_model,
             "provider": "gemini",
             "strategy": "chunked",
             "chunks": len(chunks),
+            "chunks_failed": failed_chunks,
             "chunk_seconds": CHUNK_SECONDS,
         }
     else:
