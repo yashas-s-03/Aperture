@@ -86,7 +86,7 @@ rebuild. Invalid or non-positive values fall back to the default.
 | `MAX_VIDEO_MINUTES` | `120` | Longest accepted video duration. Longer videos are rejected before any model call. |
 | `CLIP_TTL_MINUTES` | `60` | Generated search clips are swept once they are older than this. |
 | `ALLOW_SERVER_API_KEY` | `false` | Whether a request without a user key may use the server's provider key. |
-| `RATE_LIMIT_PER_MINUTE` | `0` (off) | Per-client budget for media-heavy routes. Excess gets `429` with `Retry-After: 60`. |
+| `RATE_LIMIT_PER_MINUTE` | `30` | Per-client budget for media-heavy routes. Excess gets `429` with `Retry-After: 60`. |
 | `MAX_CONCURRENT_HEAVY_REQUESTS` | `2` | In-flight media-heavy requests before new ones get `503`. Tune to the instance's RAM. |
 | `TRUST_PROXY_HEADERS` | `false` | Honour `X-Forwarded-For` for client identity. Set to `true` behind Render/Fly/Cloudflare or every visitor appears to be the proxy. |
 | `RUNTIME_SESSION_CAP` | `200` | Maximum live in-memory runtime sessions; the oldest is evicted first. |

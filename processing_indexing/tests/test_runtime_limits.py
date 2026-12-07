@@ -27,7 +27,7 @@ def test_documented_defaults(monkeypatch):
     assert runtime_limits.clip_ttl_minutes() == 60
     assert runtime_limits.max_video_seconds() == 120 * 60
     assert runtime_limits.allow_server_api_key() is False
-    assert runtime_limits.rate_limit_per_minute() == 0
+    assert runtime_limits.rate_limit_per_minute() == 30
     assert runtime_limits.max_concurrent_heavy_requests() == 2
     assert runtime_limits.trust_proxy_headers() is False
     assert runtime_limits.runtime_session_cap() == 200

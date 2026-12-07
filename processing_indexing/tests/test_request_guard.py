@@ -1,8 +1,16 @@
-"""Heavy-request guarding: rate limit, concurrency cap, forwarded client id."""
+"""Heavy-request guarding: rate limit, concurrency cap, forwarded client id.
+
+``RATE_LIMIT_PER_MINUTE`` defaults to 30 and applies to heavy routes only.
+Route classification lives in a single table so no route can silently fall
+through to being throttled (or exempt) by mistake.
+"""
+from __future__ import annotations
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from processing_indexing.request_guard import (
+    ROUTE_CLASSES,
     HeavyRequestGate,
     RateLimiter,
     RequestGuardMiddleware,
@@ -14,7 +22,7 @@ HEAVY = ("/api/quick",)
 
 def _app() -> FastAPI:
     app = FastAPI()
-    app.add_middleware(RequestGuardMiddleware, heavy_prefixes=HEAVY)
+    app.add_middleware(RequestGuardMiddleware, route_classes=ROUTE_CLASSES)
 
     @app.post("/api/quick/search")
     def search():
@@ -29,11 +37,7 @@ def _app() -> FastAPI:
 
 def _job_app() -> FastAPI:
     app = FastAPI()
-    app.add_middleware(
-        RequestGuardMiddleware,
-        heavy_prefixes=("/api/processing/jobs",),
-        heavy_methods={"/api/processing/jobs": ("POST",)},
-    )
+    app.add_middleware(RequestGuardMiddleware, route_classes=ROUTE_CLASSES)
 
     @app.post("/api/processing/jobs")
     def create_job():
@@ -61,8 +65,17 @@ def test_rate_limit_returns_429_after_the_budget(monkeypatch):
     assert response.headers["retry-after"] == "60"
 
 
-def test_rate_limit_disabled_by_default(monkeypatch):
+def test_rate_limit_defaults_to_thirty(monkeypatch):
     monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
+    client = TestClient(_app())
+    # Thirty requests are allowed, the thirty-first is refused.
+    for _ in range(30):
+        assert client.post("/api/quick/search").status_code == 200
+    assert client.post("/api/quick/search").status_code == 429
+
+
+def test_rate_limit_can_be_disabled(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     client = TestClient(_app())
     for _ in range(5):
         assert client.post("/api/quick/search").status_code == 200
@@ -71,8 +84,10 @@ def test_rate_limit_disabled_by_default(monkeypatch):
 def test_non_heavy_routes_are_never_rate_limited(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
     client = TestClient(_app())
-    client.post("/api/quick/search")
+    # The first request is allowed (budget starts empty), the second refused.
+    assert client.post("/api/quick/search").status_code == 200
     assert client.post("/api/quick/search").status_code == 429
+    # Health is exempt: it stays reachable even when the budget is spent.
     for _ in range(3):
         assert client.get("/health").status_code == 200
 
@@ -130,13 +145,77 @@ def test_cancel_is_excluded_from_the_heavy_budget(monkeypatch):
 
 
 def test_heavy_matching_is_method_aware():
-    middleware = RequestGuardMiddleware(
-        app=None,
-        heavy_prefixes=("/api/processing/jobs",),
-        heavy_methods={"/api/processing/jobs": ("POST",)},
-    )
+    middleware = RequestGuardMiddleware(app=None, route_classes=ROUTE_CLASSES)
 
     assert middleware._is_heavy({"path": "/api/processing/jobs", "method": "POST"})
     assert not middleware._is_heavy(
         {"path": "/api/processing/jobs/abc", "method": "GET"}
     )
+    assert not middleware._is_heavy(
+        {"path": "/api/processing/jobs/abc/cancel", "method": "POST"}
+    )
+
+
+def test_every_route_is_classified():
+    """Enumerate every route (including mounted routers) and assert the
+    classification is consistent with the route table. This prevents the
+    status-polling regression where a cheap read route was accidentally
+    throttled."""
+    from processing_indexing.debug_api import app
+
+    middleware = RequestGuardMiddleware(app=None, route_classes=ROUTE_CLASSES)
+
+    expected_heavy = {
+        ("POST", "/api/quick/search"),
+        ("POST", "/api/quick/index"),
+        ("POST", "/api/quick/voice-query"),
+        ("POST", "/api/quick/library/index-drive"),
+        ("POST", "/api/quick/library/search"),
+        ("POST", "/api/processing/jobs"),
+        ("POST", "/api/processing/jobs/{job_id}/start"),
+        ("POST", "/api/processing/jobs/{job_id}/windows/{window_index}/evaluation"),
+        ("POST", "/api/query/search"),
+        ("POST", "/api/query/verify"),
+    }
+    expected_exempt = {
+        ("GET", "/api/runtime/profiles"),
+        ("GET", "/api/query/health"),
+        ("GET", "/api/diagnostics/library"),
+        ("POST", "/api/processing/jobs/{job_id}/cancel"),
+    }
+
+    classified: dict[tuple[str, str], str] = {}
+
+    def walk(routes):
+        for route in routes:
+            path = getattr(route, "path", None)
+            methods = getattr(route, "methods", None)
+            if path is None:
+                # Mounted router: recurse into original_router.routes.
+                original = getattr(route, "original_router", None)
+                if original is not None:
+                    child_routes = getattr(original, "routes", None)
+                    if child_routes:
+                        walk(child_routes)
+                continue
+            for method in (methods or {"GET"}):
+                classified[(method, path)] = middleware._route_class(
+                    {"path": path, "method": method}
+                )
+
+    walk(app.routes)
+
+    # Every route must classify to one of the three classes.
+    bad = {k: v for k, v in classified.items() if v not in {"heavy", "light", "exempt"}}
+    assert not bad, f"unclassified routes: {bad}"
+
+    # Heavy routes are exactly the expected set.
+    actual_heavy = {k for k, v in classified.items() if v == "heavy"}
+    assert actual_heavy == expected_heavy, (
+        f"heavy routes changed:\n  extra:   {sorted(actual_heavy - expected_heavy)}\n"
+        f"  missing: {sorted(expected_heavy - actual_heavy)}"
+    )
+
+    # Key exempt routes stay exempt.
+    for route in expected_exempt:
+        assert classified.get(route) == "exempt", route

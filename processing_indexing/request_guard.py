@@ -2,15 +2,28 @@
 
 Both limits are process-local, matching the app's single-process design. The
 goal is not perfect fairness but preventing one client (or a burst) from
-exhausting provider quota or RAM. Non-heavy routes such as health and static
-assets are never throttled.
+exhausting provider quota or RAM.
+
+Routes are classified into three classes (see :data:`ROUTE_CLASSES`):
+
+* ``heavy`` - media-heavy work that consumes the per-client rate budget and
+  the in-flight concurrency slot.
+* ``light`` - read-only inspection that is cheap but still tracked.
+* ``exempt`` - never throttled (health probes, SSE streams, byte-range media
+  reads, static assets, cancellations).
+
+Only ``heavy`` routes are subject to the rate limit and concurrency cap.
+Routes whose path ends with an entry in ``EXEMPT_SUFFIXES`` (for example
+``/cancel``) are always exempt regardless of their prefix.
 """
+
 from __future__ import annotations
 
 import threading
 import time
 from collections import deque
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi.responses import JSONResponse
@@ -22,6 +35,70 @@ from .runtime_limits import (
 )
 
 _WINDOW_SECONDS = 60.0
+
+# Paths ending in one of these suffixes are never throttled, regardless of
+# their method or prefix.  Cancellations, SSE streams, byte-range media
+# reads and clip playback are all cheap to open.
+EXEMPT_SUFFIXES = (
+    "/cancel",
+    "/events",
+    "/video",
+    "/media",
+    "/clip/",
+)
+
+
+@dataclass(frozen=True)
+class RouteClass:
+    """One entry in the route-classification table."""
+
+    prefix: str
+    # ``None`` means the class applies to every HTTP method; otherwise only
+    # the listed methods are classified this way.
+    methods: frozenset[str] | None
+    klass: str  # "heavy", "light", or "exempt"
+    reason: str
+
+
+# Route-class table. Entries are checked in order; the first matching entry
+# wins. ``/api/processing/jobs`` (no trailing slash) matches only the exact
+# create path, so cancellations under ``/api/processing/jobs/{id}/cancel``
+# are not caught by it.
+ROUTE_CLASSES: tuple[RouteClass, ...] = (
+    # --- Heavy: media-heavy work that consumes rate budget and concurrency. ---
+    RouteClass("/api/quick/search", None, "heavy", "video search calls the model"),
+    RouteClass("/api/quick/index", None, "heavy", "video indexing calls the model"),
+    RouteClass("/api/quick/voice-query", None, "heavy", "voice calls the model"),
+    RouteClass("/api/quick/library/index-drive", None, "heavy", "Drive indexing calls the model"),
+    RouteClass("/api/quick/library/search", None, "heavy", "library search reads the index"),
+    RouteClass(
+        "/api/processing/jobs",
+        frozenset({"POST"}),
+        "heavy",
+        "job creation/start/evaluation runs processing",
+    ),
+    RouteClass("/api/query/search", None, "heavy", "retrieval calls encoders and Qdrant"),
+    RouteClass("/api/query/verify", None, "heavy", "verification calls the VLM"),
+    # --- Light: cheap read-only inspection, tracked but never throttled. ---
+    RouteClass(
+        "/api/processing/jobs",
+        frozenset({"GET", "PUT", "DELETE", "PATCH", "OPTIONS"}),
+        "light",
+        "job status polling is cheap",
+    ),
+    RouteClass("/api/runtime/session", None, "light", "session CRUD is cheap"),
+    RouteClass("/api/index/windows", None, "light", "index listing is read-only"),
+    RouteClass("/api/index/videos", None, "light", "index listing is read-only"),
+    RouteClass("/api/quick/library/videos", None, "light", "library listing is read-only"),
+    # --- Exempt: never throttled. ---
+    RouteClass("/health", None, "exempt", "liveness/readiness probe"),
+    RouteClass("/api/runtime/profiles", None, "exempt", "profile list is cheap"),
+    RouteClass("/api/query/health", None, "exempt", "query health is cheap"),
+    RouteClass("/api/diagnostics/library", None, "exempt", "library diagnostics are read-only"),
+    RouteClass("/api/test-assets", None, "exempt", "static test assets"),
+    RouteClass("/api/quick/library/media", None, "exempt", "media playback is a byte-range read"),
+    RouteClass("/clip/", None, "exempt", "clip playback is a byte-range read"),
+)
 
 
 class RateLimiter:
@@ -103,43 +180,34 @@ class RequestGuardMiddleware:
         self,
         app: Any,
         *,
-        heavy_prefixes: Iterable[str],
-        exclude_suffixes: Iterable[str] = ("/events", "/video", "/cancel"),
-        heavy_methods: Mapping[str, Collection[str]] | None = None,
+        route_classes: Iterable[RouteClass] = ROUTE_CLASSES,
+        exclude_suffixes: Iterable[str] = EXEMPT_SUFFIXES,
     ) -> None:
         self.app = app
-        self._prefixes = tuple(heavy_prefixes)
+        self._route_classes = tuple(route_classes)
         self._exclude_suffixes = tuple(exclude_suffixes)
-        # A prefix can mix cheap reads with expensive writes. The processing
-        # job routes are one example: the UI polls job status every second,
-        # but only creating or starting a job actually does heavy work.
-        self._heavy_methods = {
-            prefix: frozenset(method.upper() for method in methods)
-            for prefix, methods in (heavy_methods or {}).items()
-        }
         self._limiter = RateLimiter()
         self._gate = HeavyRequestGate()
 
-    def _matching_prefix(self, path: str) -> str | None:
-        for prefix in self._prefixes:
-            if path.startswith(prefix):
-                return prefix
-        return None
+    def _route_class(self, scope: dict[str, Any]) -> str:
+        """Classify one request as ``heavy``, ``light`` or ``exempt``."""
+
+        path = scope.get("path", "")
+        if path.endswith(self._exclude_suffixes):
+            return "exempt"
+        method = str(scope.get("method", "")).upper()
+        for route_class in self._route_classes:
+            if path.startswith(route_class.prefix) and (
+                route_class.methods is None or method in route_class.methods
+            ):
+                return route_class.klass
+        # Anything not listed in the table is treated as light: cheap and never
+        # throttled. The route-enumeration test asserts every route is reached
+        # by exactly one table entry so nothing silently falls through.
+        return "light"
 
     def _is_heavy(self, scope: dict[str, Any]) -> bool:
-        path = scope.get("path", "")
-        prefix = self._matching_prefix(path)
-        if prefix is None:
-            return False
-        # Long-lived SSE streams, byte-range media reads, and cancellations
-        # are cheap to open and must not consume a heavy slot or the
-        # one-minute budget.
-        if path.endswith(self._exclude_suffixes):
-            return False
-        methods = self._heavy_methods.get(prefix)
-        if methods is not None and str(scope.get("method", "")).upper() not in methods:
-            return False
-        return True
+        return self._route_class(scope) == "heavy"
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http" or not self._is_heavy(scope):

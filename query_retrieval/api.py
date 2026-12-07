@@ -14,7 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from processing_indexing.library import media_path_for_source
-from processing_indexing.request_guard import RequestGuardMiddleware
+from processing_indexing.request_guard import (
+    RequestGuardMiddleware,
+    ROUTE_CLASSES,
+    RouteClass,
+)
 from processing_indexing.runtime_limits import configure_logging
 from processing_indexing.runtime_profiles import redact_validation_errors
 from query_retrieval import config, encoders
@@ -43,9 +47,16 @@ from query_retrieval.verification import verify_candidate
 logger = logging.getLogger(__name__)
 configure_logging()
 
+QUERY_ROUTE_CLASSES = ROUTE_CLASSES + (
+    # query_retrieval-specific routes
+    RouteClass("/search", None, "heavy", "retrieval calls encoders and Qdrant"),
+    RouteClass("/verify", None, "heavy", "verification calls the VLM"),
+    RouteClass("/health", None, "exempt", "query health is cheap"),
+)
+
 app = FastAPI(title="Query & Retrieval Module", version="0.2.0")
 app.add_middleware(
-    RequestGuardMiddleware, heavy_prefixes=("/search", "/verify")
+    RequestGuardMiddleware, route_classes=QUERY_ROUTE_CLASSES
 )
 app.add_middleware(
     CORSMiddleware,
