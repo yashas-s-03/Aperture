@@ -66,9 +66,9 @@ def allow_server_api_key() -> bool:
 
 
 def rate_limit_per_minute() -> int:
-    """Per-client request budget. ``0`` (the default) disables limiting."""
+    """Per-client request budget. ``30`` per minute for heavy routes; ``0`` disables it."""
 
-    return _int_env("RATE_LIMIT_PER_MINUTE", 0)
+    return _int_env("RATE_LIMIT_PER_MINUTE", 30)
 
 
 def max_concurrent_heavy_requests() -> int:
@@ -127,6 +127,18 @@ def server_key_daily_video_minutes() -> int:
     """Video minutes processed with the server key per UTC day. ``0`` = unlimited."""
 
     return _int_env("SERVER_KEY_DAILY_VIDEO_MINUTES", 0)
+
+
+def enable_console_routes() -> bool:
+    """Whether the console/dev routes (/api/processing/*, /api/index/*,
+    /api/query/*, /api/test-assets) are registered.
+
+    The hosted image serves only the Vite app, so it sets this to ``false``.
+    Local dev keeps it ``true`` (the default). The quick/product routes
+    (/api/quick/*, /api/runtime/*) are always available.
+    """
+
+    return _bool_env("ENABLE_CONSOLE_ROUTES", True)
 
 
 def log_level() -> str:

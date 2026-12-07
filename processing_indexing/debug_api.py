@@ -10,6 +10,7 @@ import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -53,10 +54,11 @@ from .drive_library import (
     LibraryIdRequiredError,
     router as drive_library_router,
 )
-from .request_guard import RequestGuardMiddleware
+from .request_guard import RequestGuardMiddleware, ROUTE_CLASSES
 from .runtime_limits import (
     allow_server_api_key,
     configure_logging,
+    enable_console_routes,
     server_key_daily_requests,
     server_key_daily_video_minutes,
 )
@@ -143,21 +145,9 @@ _EXTRA_ORIGINS = [
 # project's whole subdomain space rather than pinning one URL.
 _ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
-HEAVY_REQUEST_PREFIXES = (
-    "/api/quick/search",
-    "/api/quick/index",
-    "/api/quick/voice-query",
-    "/api/quick/library/index-drive",
-    "/api/quick/library/search",
-    "/api/processing/jobs",
-    "/api/query/search",
-    "/api/query/verify",
-)
 app.add_middleware(
     RequestGuardMiddleware,
-    heavy_prefixes=HEAVY_REQUEST_PREFIXES,
-    # Polling and inspecting a job is cheap; only its POST actions do work.
-    heavy_methods={"/api/processing/jobs": ("POST",)},
+    route_classes=ROUTE_CLASSES,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -166,6 +156,39 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Console/dev routes are dev tooling.  When ENABLE_CONSOLE_ROUTES is false
+# (the Docker image sets it), they return 404 so the hosted image serves only
+# the Vite app.  The quick/product routes (/api/quick/*, /api/runtime/*) are
+# always available.
+_CONSOLE_ROUTE_PREFIXES = (
+    "/api/processing",
+    "/api/index",
+    "/api/query",
+    "/api/test-assets",
+)
+
+
+class ConsoleRouteMiddleware:
+    """404 console routes when ENABLE_CONSOLE_ROUTES is false."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and not enable_console_routes():
+            path = scope.get("path", "")
+            if path.startswith(_CONSOLE_ROUTE_PREFIXES):
+                response = JSONResponse(
+                    {"detail": "Console routes are disabled on this deployment."},
+                    status_code=404,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ConsoleRouteMiddleware)
 
 
 @app.exception_handler(LibraryIdRequiredError)
