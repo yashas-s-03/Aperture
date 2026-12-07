@@ -219,7 +219,7 @@ class RequestGuardMiddleware:
         if not self._limiter.allow(client, rate_limit_per_minute()):
             inc_heavy_rate_limited()
             response = JSONResponse(
-                {"detail": "Too many requests. Try again in a minute."},
+                {"detail": "Too many requests. Try again in a minute.", "code": "rate_limited"},
                 status_code=429,
                 headers={"Retry-After": "60"},
             )
@@ -233,7 +233,8 @@ class RequestGuardMiddleware:
                     "detail": (
                         "The server is busy with other video requests. "
                         "Try again shortly."
-                    )
+                    ),
+                    "code": "server_busy",
                 },
                 status_code=503,
                 headers={"Retry-After": "5"},
@@ -283,4 +284,3 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
-

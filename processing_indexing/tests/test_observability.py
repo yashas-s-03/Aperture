@@ -83,3 +83,30 @@ def test_health_ready_endpoint(monkeypatch):
     body = response.json()
     assert body["status"] == "ready"
     assert body["qdrant"] == "not_configured"
+
+
+def test_runtime_limits_endpoint_returns_numbers():
+    client = TestClient(debug_api.app)
+    response = client.get("/api/runtime/limits")
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["max_upload_mb"], (int, float))
+    assert isinstance(body["max_video_minutes"], (int, float))
+    assert isinstance(body["server_key_available"], bool)
+    assert isinstance(body["clip_ttl_minutes"], (int, float))
+
+
+def test_upload_too_large_error_code(monkeypatch, tmp_path):
+    from processing_indexing.upload_guard import UploadTooLargeError
+
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    err = UploadTooLargeError()
+    assert err.code == "upload_too_large"
+
+
+def test_video_too_long_error_code():
+    from processing_indexing.quick_demo import VideoTooLongError
+
+    err = VideoTooLongError(120)
+    assert err.code == "video_too_long"
+    assert err.status_code == 413

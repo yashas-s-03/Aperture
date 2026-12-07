@@ -46,7 +46,6 @@ from .quick_demo import (
     ApiKeyRequiredError,
     router as quick_demo_router,
     sweep_expired_clips,
-    clip_ttl_minutes,
 )
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
@@ -61,12 +60,15 @@ from .request_guard import (
 )
 from .runtime_limits import (
     allow_server_api_key,
+    clip_ttl_minutes,
     configure_logging,
     cors_allowed_origins,
     cors_allow_origin_regex,
     enable_metrics,
     enable_console_routes,
     log_client_ip,
+    max_upload_megabytes,
+    max_video_seconds,
     server_key_daily_requests,
     server_key_daily_video_minutes,
 )
@@ -215,6 +217,8 @@ async def _server_key_budget_exhausted_handler(_request, exc):
         status_code=429,
         content={"detail": exc.detail, "code": exc.code},
     )
+
+
 # Ephemeral by design: credentials live only in this process and are cleared on
 # backend restart.  Worker integration reads private config by opaque id; HTTP
 # responses always call RuntimeSession.public().
@@ -546,6 +550,22 @@ def runtime_metrics():
     return {
         "counters": counters(),
         "uptime_seconds": round(uptime_seconds(), 1),
+    }
+
+
+@app.get("/api/runtime/limits")
+def runtime_limits_endpoint():
+    """Return only numbers and booleans describing the configured limits."""
+
+    return {
+        "max_upload_mb": max_upload_megabytes(),
+        "max_video_minutes": round(max_video_seconds() / 60, 1),
+        "server_key_available": allow_server_api_key()
+        and bool(
+            os.environ.get("GEMINI_API_KEY", "").strip()
+            or os.environ.get("OPENAI_API_KEY", "").strip()
+        ),
+        "clip_ttl_minutes": clip_ttl_minutes(),
     }
 
 

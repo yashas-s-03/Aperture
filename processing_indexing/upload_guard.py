@@ -17,6 +17,7 @@ class UploadTooLargeError(Exception):
     """Raised when a streamed upload exceeds the configured byte limit."""
 
     def __init__(self, limit_bytes: int | None = None) -> None:
+        self.code = "upload_too_large"
         self.limit_bytes = max_upload_bytes() if limit_bytes is None else limit_bytes
         self.limit_mb = max(1, self.limit_bytes // (1024 * 1024))
         super().__init__(

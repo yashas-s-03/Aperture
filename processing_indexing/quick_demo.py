@@ -185,13 +185,7 @@ def check_video_duration(duration: float | None) -> None:
     limit = max_video_seconds()
     if duration is not None and duration > limit:
         minutes = max(1, int(round(limit / 60)))
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"The video is longer than the {minutes} minute limit. "
-                "Upload a shorter video or raise MAX_VIDEO_MINUTES on the server."
-            ),
-        )
+        raise VideoTooLongError(minutes)
 
 
 def probe_duration(path: Path) -> float | None:
@@ -368,6 +362,20 @@ class ApiKeyRequiredError(HTTPException):
     def __init__(self, detail: str):
         self.code = "api_key_required"
         super().__init__(status_code=400, detail=detail)
+
+
+class VideoTooLongError(HTTPException):
+    """Raised when a video exceeds the configured duration limit."""
+
+    def __init__(self, limit_minutes: int):
+        self.code = "video_too_long"
+        super().__init__(
+            status_code=413,
+            detail=(
+                f"The video is longer than the {limit_minutes} minute limit. "
+                "Upload a shorter video or raise MAX_VIDEO_MINUTES on the server."
+            ),
+        )
 
 
 def resolve_api_key(supplied: str | None, model: str = "") -> str:
