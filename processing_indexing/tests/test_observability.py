@@ -1,0 +1,85 @@
+"""Observability: request IDs, access logging, counters, readiness."""
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from processing_indexing import debug_api
+from processing_indexing.observability import (
+    current_request_id,
+    generate_request_id,
+    health_ready,
+    reset_counters_for_tests,
+)
+
+
+def test_generate_request_id_is_hex():
+    rid = generate_request_id()
+    assert len(rid) == 32
+    int(rid, 16)
+
+
+def test_current_request_id_is_empty_outside_request():
+    reset_counters_for_tests()
+    assert current_request_id() == ""
+
+
+def test_health_ready_without_qdrant():
+    result = health_ready(None)
+    assert result["status"] == "ready"
+    assert result["qdrant"] == "not_configured"
+    assert "uptime_seconds" in result
+
+
+def test_request_id_middleware_echoes_header():
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    app.add_middleware(
+        __import__("processing_indexing.observability", fromlist=["RequestIdMiddleware"]).RequestIdMiddleware
+    )
+
+    client = TestClient(app)
+    rid = "abc123def456"
+    response = client.get("/test", headers={"x-request-id": rid})
+    assert response.status_code == 200
+    assert response.headers["x-request-id"] == rid
+
+
+def test_request_id_middleware_generates_when_missing():
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    RequestIdMiddleware = __import__(
+        "processing_indexing.observability", fromlist=["RequestIdMiddleware"]
+    ).RequestIdMiddleware
+    app.add_middleware(RequestIdMiddleware)
+
+    client = TestClient(app)
+    response = client.get("/test")
+    assert response.status_code == 200
+    rid = response.headers["x-request-id"]
+    assert len(rid) == 32
+
+
+def test_runtime_metrics_endpoint_requires_enable_metrics(monkeypatch):
+    monkeypatch.setattr("processing_indexing.runtime_limits.enable_metrics", lambda: False)
+    client = TestClient(debug_api.app)
+    response = client.get("/api/runtime/metrics")
+    assert response.status_code == 404
+
+
+def test_health_ready_endpoint(monkeypatch):
+    monkeypatch.setattr("processing_indexing.debug_api.health_ready", lambda *a, **k: {"status": "ready", "qdrant": "not_configured"})
+    client = TestClient(debug_api.app)
+    response = client.get("/health/ready")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["qdrant"] == "not_configured"

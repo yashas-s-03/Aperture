@@ -96,6 +96,8 @@ rebuild. Invalid or non-positive values fall back to the default.
 | `MAX_RETAINED_JOBS` | `0` (off) | Maximum finished jobs kept in memory; oldest evicted first; `0` disables it. |
 | `ALLOW_SHARED_LIBRARY` | `false` | Allow a missing ``X-Library-Id`` to fall back to the shared default library. Off by default; every Drive request must carry a per-browser library id. |
 | `ENABLE_CONSOLE_ROUTES` | `true` | Register the console/dev routes (/api/processing/*, /api/index/*, /api/query/*, /api/test-assets). The Docker image sets this to ``false`` so the hosted image serves only the Vite app. |
+| `LOG_CLIENT_IP` | `false` | Log client IP in access logs. Off by default for privacy. |
+| `ENABLE_METRICS` | `false` | Expose in-memory request counters at ``GET /api/runtime/metrics``. |
 
 For a public Render deployment behind its proxy, a sensible starting point is:
 

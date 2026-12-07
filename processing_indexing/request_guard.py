@@ -33,6 +33,7 @@ from .runtime_limits import (
     rate_limit_per_minute,
     trust_proxy_headers,
 )
+from .observability import inc_heavy_concurrency_rejected, inc_heavy_rate_limited
 
 _WINDOW_SECONDS = 60.0
 
@@ -216,6 +217,7 @@ class RequestGuardMiddleware:
 
         client = client_identifier(scope)
         if not self._limiter.allow(client, rate_limit_per_minute()):
+            inc_heavy_rate_limited()
             response = JSONResponse(
                 {"detail": "Too many requests. Try again in a minute."},
                 status_code=429,
@@ -225,6 +227,7 @@ class RequestGuardMiddleware:
             return
 
         if not self._gate.try_enter(max_concurrent_heavy_requests()):
+            inc_heavy_concurrency_rejected()
             response = JSONResponse(
                 {
                     "detail": (

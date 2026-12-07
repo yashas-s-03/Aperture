@@ -64,9 +64,18 @@ from .runtime_limits import (
     configure_logging,
     cors_allowed_origins,
     cors_allow_origin_regex,
+    enable_metrics,
     enable_console_routes,
+    log_client_ip,
     server_key_daily_requests,
     server_key_daily_video_minutes,
+)
+from .observability import (
+    AccessLogMiddleware,
+    RequestIdMiddleware,
+    counters,
+    health_ready,
+    uptime_seconds,
 )
 from .runtime_profiles import (
     RuntimeProfileError,
@@ -143,6 +152,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(
+    AccessLogMiddleware, log_client_ip=log_client_ip()
+)
 # Console/dev routes are dev tooling.  When ENABLE_CONSOLE_ROUTES is false
 # (the Docker image sets it), they return 404 so the hosted image serves only
 # the Vite app.  The quick/product routes (/api/quick/*, /api/runtime/*) are
@@ -519,6 +532,31 @@ def preflight_runtime_session(session_id: str):
         return qdrant_preflight(session.validated_setup())
     except Exception as exc:
         raise _runtime_http_error(exc) from exc
+
+
+@app.get("/api/runtime/metrics")
+def runtime_metrics():
+    """In-memory request counters, exposed only when ENABLE_METRICS=true."""
+
+    if not enable_metrics():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "metrics_disabled"},
+        )
+    return {
+        "counters": counters(),
+        "uptime_seconds": round(uptime_seconds(), 1),
+    }
+
+
+@app.get("/health/ready")
+def health_ready_endpoint():
+    """Readiness probe: pings Qdrant when configured."""
+
+    from .config import Settings
+
+    settings = Settings.from_env()
+    return health_ready(settings.qdrant_url, settings.qdrant_timeout_seconds)
 
 
 @app.post("/api/processing/jobs", status_code=201)

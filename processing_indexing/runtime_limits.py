@@ -191,3 +191,15 @@ def cors_allow_origin_regex() -> str:
     """Regex matching Vercel preview deploy subdomains."""
 
     return os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")
+
+
+def log_client_ip() -> bool:
+    """Whether client IPs appear in access logs. Off by default for privacy."""
+
+    return _bool_env("LOG_CLIENT_IP", False)
+
+
+def enable_metrics() -> bool:
+    """Whether in-memory request counters are exposed at /api/runtime/metrics."""
+
+    return _bool_env("ENABLE_METRICS", False)
