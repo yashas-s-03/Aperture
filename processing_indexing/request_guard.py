@@ -242,3 +242,42 @@ class RequestGuardMiddleware:
             await self.app(scope, receive, send)
         finally:
             self._gate.leave()
+
+
+class SecurityHeadersMiddleware:
+    """Adds security headers to every response.
+
+    X-Content-Type-Options: nosniff prevents MIME-type sniffing.
+    Referrer-Policy: strict-origin-when-cross-origin sends only the origin
+    on cross-origin requests, protecting query URLs and keys in Referer.
+    X-Frame-Options: DENY prevents clickjacking via iframes.
+    Permissions-Policy allows microphone access so the Vite app can record
+    audio for voice search.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = message.setdefault("headers", [])
+                headers.extend(
+                    [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                        (b"x-frame-options", b"DENY"),
+                        (
+                            b"permissions-policy",
+                            b"microphone=(), camera=(), geolocation=()",
+                        ),
+                    ]
+                )
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+

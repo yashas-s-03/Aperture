@@ -157,3 +157,37 @@ def configure_logging() -> None:
 
     level = getattr(logging, log_level(), logging.INFO)
     logging.getLogger().setLevel(level if isinstance(level, int) else logging.INFO)
+
+
+# --- Shared CORS allowlist -------------------------------------------------
+
+_LOCAL_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3001",
+    "http://localhost:3017",
+    "http://127.0.0.1:3017",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+
+def cors_allowed_origins() -> list[str]:
+    """CORS allowlist shared by the processing API and the query API.
+
+    Local development origins plus any origins from ALLOWED_ORIGINS.
+    """
+
+    extra = [
+        origin.strip()
+        for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+    return list(_LOCAL_ORIGINS) + extra
+
+
+def cors_allow_origin_regex() -> str:
+    """Regex matching Vercel preview deploy subdomains."""
+
+    return os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")

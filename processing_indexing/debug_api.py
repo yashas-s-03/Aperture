@@ -54,10 +54,16 @@ from .drive_library import (
     LibraryIdRequiredError,
     router as drive_library_router,
 )
-from .request_guard import RequestGuardMiddleware, ROUTE_CLASSES
+from .request_guard import (
+    RequestGuardMiddleware,
+    ROUTE_CLASSES,
+    SecurityHeadersMiddleware,
+)
 from .runtime_limits import (
     allow_server_api_key,
     configure_logging,
+    cors_allowed_origins,
+    cors_allow_origin_regex,
     enable_console_routes,
     server_key_daily_requests,
     server_key_daily_video_minutes,
@@ -124,26 +130,6 @@ _MULTIPART_PARSE_DETAILS = frozenset(
 MULTIPART_RECOVERY_MESSAGE = (
     "The upload could not be read. Re-select the video and retry, keeping this page open until the upload completes."
 )
-_LOCAL_ORIGINS = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:3001",
-    "http://127.0.0.1:3001",
-    "http://localhost:3017",
-    "http://127.0.0.1:3017",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-# Deployed frontends are added at runtime: set ALLOWED_ORIGINS to a
-# comma-separated list of origins, or to "*" to allow any (demo only).
-_EXTRA_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
-# Vercel preview deployments get a new hostname per commit, so match the
-# project's whole subdomain space rather than pinning one URL.
-_ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
 app.add_middleware(
     RequestGuardMiddleware,
@@ -151,12 +137,12 @@ app.add_middleware(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_LOCAL_ORIGINS + _EXTRA_ORIGINS,
-    allow_origin_regex=_ORIGIN_REGEX,
+    allow_origins=cors_allowed_origins(),
+    allow_origin_regex=cors_allow_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
+app.add_middleware(SecurityHeadersMiddleware)
 # Console/dev routes are dev tooling.  When ENABLE_CONSOLE_ROUTES is false
 # (the Docker image sets it), they return 404 so the hosted image serves only
 # the Vite app.  The quick/product routes (/api/quick/*, /api/runtime/*) are

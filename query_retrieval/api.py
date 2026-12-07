@@ -18,8 +18,13 @@ from processing_indexing.request_guard import (
     RequestGuardMiddleware,
     ROUTE_CLASSES,
     RouteClass,
+    SecurityHeadersMiddleware,
 )
-from processing_indexing.runtime_limits import configure_logging
+from processing_indexing.runtime_limits import (
+    configure_logging,
+    cors_allowed_origins,
+    cors_allow_origin_regex,
+)
 from processing_indexing.runtime_profiles import redact_validation_errors
 from query_retrieval import config, encoders
 from query_retrieval.decomposition import decompose_query
@@ -88,11 +93,12 @@ app.add_middleware(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_allowed_origins(),
+    allow_origin_regex=cors_allow_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
+app.add_middleware(SecurityHeadersMiddleware)
 
 @app.exception_handler(LocalModelsUnavailableError)
 def _local_models_unavailable_handler(_request, exc):
@@ -947,7 +953,8 @@ def search(request: SearchRequest) -> SearchResponse:
     try:
         query_vectors, weights = _search_vectors(request, decomposition)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, detail=f"Query embeddings could not be generated: {exc}") from exc
+        logger.warning("Query embeddings could not be generated", exc_info=exc)
+        raise HTTPException(503, detail="Query embeddings could not be generated") from exc
     if not query_vectors:
         raise HTTPException(503, detail="All query encoders failed; search is unavailable.")
 
