@@ -127,6 +127,17 @@ export interface Strings {
   onboardNext: string
   onboardFinish: string
   rerunSetup: string
+  // Error messages
+  errorApiKeyRequired: string
+  errorUploadTooLarge: string
+  errorVideoTooLong: string
+  errorRateLimited: string
+  errorServerBusy: string
+  errorServerBudgetExhausted: string
+  errorLibraryIdRequired: string
+  errorLocalModelsUnavailable: string
+  errorUnknown: string
+  developerPageLink: string
 }
 
 const en: Strings = {
@@ -256,6 +267,17 @@ const en: Strings = {
   onboardNext: 'Continue',
   onboardFinish: 'Start searching',
   rerunSetup: 'Run setup again',
+  // Error messages
+  errorApiKeyRequired: 'No API key available. Enter one in Developer settings or paste your key below.',
+  errorUploadTooLarge: 'The upload is larger than the {maxUploadMB} MB limit. Choose a smaller file.',
+  errorVideoTooLong: 'The video is longer than the {maxVideoMinutes} minute limit. Upload a shorter video.',
+  errorRateLimited: 'Too many requests. Try again in {retryAfter} seconds.',
+  errorServerBusy: 'The server is busy with other video requests. Try again shortly.',
+  errorServerBudgetExhausted: "The server's daily budget has been exhausted. Try again later.",
+  errorLibraryIdRequired: 'A library ID is required. Please refresh and try again.',
+  errorLocalModelsUnavailable: 'The local query model stack is not available on this deployment.',
+  errorUnknown: 'An unexpected error occurred. Please try again.',
+  developerPageLink: 'Go to Developer page',
 }
 
 const hi: Strings = {
@@ -351,148 +373,567 @@ const hi: Strings = {
   navTests: 'परीक्षण',
   navDeveloper: 'डेवलपर',
   matchSuffix: 'मेल',
+  errorApiKeyRequired: 'कोई API की उपलब्ध नहीं है। डेवलपर सेटिंग्स में दर्ज करें या नीचे अपनी की पेस्ट करें।',
+  errorUploadTooLarge: 'अपलोड {maxUploadMB} MB से बड़ा है। छोटी फ़ाइल चुनें।',
+  errorVideoTooLong: 'वीडियो {maxVideoMinutes} मिनट से अधिक लंबा है। छोटा वीडियो अपलोड करें।',
+  errorRateLimited: 'बहुत अनुरोध। {retryAfter} सेकंड बाद पुनः प्रयास करें।',
+  errorServerBusy: 'सर्वर दूसरे वीडियो अनुरोधों में व्यस्त है। थोड़ी देर बाद प्रयास करें।',
+  errorServerBudgetExhausted: 'सर्वर का दैनिक बजट समाप्त हो गया है। बाद में प्रयास करें।',
+  errorLibraryIdRequired: 'लाइब्रेरी आईडी आवश्यक है। रीफ्रेश करके पुनः प्रयास करें।',
+  errorLocalModelsUnavailable: 'स्थानीय क्वेरी मॉडल स्टैक इस तैनाती पर उपलब्ध नहीं है।',
+  errorUnknown: 'अप्रत्याशित त्रुटि हुई। पुनः प्रयास करें।',
+  developerPageLink: 'डेवलपर पृष्ठ पर जाएँ',
 }
 
 const kn: Strings = {
-  ...en,
-  navDesign: 'ವಿನ್ಯಾಸ',
-  buildIndexTitle: 'ಸೂಚಿಕೆ',
-  buildIndexEmphasis: 'ರಚಿಸಿ',
-  buildIndexSubtitle: 'ದೀರ್ಘ ದೃಶ್ಯಾವಳಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ ಮತ್ತು ಅದು ಸಮಯ-ಹೊಂದಿಕೆಯ, ಹುಡುಕಬಹುದಾದ ವಿಂಡೋಗಳಾಗುವುದನ್ನು ನೋಡಿ.',
-  uploadLongForm: 'ದೀರ್ಘ ವೀಡಿಯೊ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ',
-  connectSource: 'ಮೂಲ ಸಂಪರ್ಕಿಸಿ',
-  connectSourceHint: 'ಅಪ್‌ಲೋಡ್ ಮಾಡುವ ಬದಲು ಈಗಾಗಲೇ ಇರುವ ದೃಶ್ಯಾವಳಿಗೆ ಸೂಚಿಕೆಯನ್ನು ತೋರಿಸಿ.',
-  notBuilt: 'ನಿರ್ಮಿಸಿಲ್ಲ',
-  startIndexing: 'ಸೂಚಿಕೆ ಪ್ರಾರಂಭಿಸಿ',
-  indexingNow: 'ಸೂಚಿಕೆ ಆಗುತ್ತಿದೆ…',
-  windowsIndexed: 'ವಿಂಡೋಗಳು ಸೂಚಿಕೆಯಾಗಿವೆ',
-  driveHint: '“ಲಿಂಕ್ ಇರುವ ಯಾರಾದರೂ” ಎಂದು ಹಂಚಿದ ಫೋಲ್ಡರ್ ಲಿಂಕ್ ಅಂಟಿಸಿ.',
-  driveWarning: 'ನೀವು ನಿರ್ವಹಿಸುವ Google Cloud ಯೋಜನೆ ಬೇಕು, Drive API ಸಕ್ರಿಯವಾಗಿರಬೇಕು. AI Studio ಕೀಲಿ ಕೆಲಸ ಮಾಡುವುದಿಲ್ಲ.',
-  videosFound: 'ವೀಡಿಯೊಗಳು ಸಿಕ್ಕಿವೆ',
-  transcriptLabel: 'ಪ್ರತಿಲಿಪಿ',
-  objectsLabel: 'ವಸ್ತುಗಳು',
-  actionsLabel: 'ಕ್ರಿಯೆಗಳು',
-  audioEventsLabel: 'ಧ್ವನಿ ಘಟನೆಗಳು',
-  vectorsLabel: 'ಸದಿಶಗಳು',
-  placeholderVectors: 'ಪ್ಲೇಸ್‌ಹೋಲ್ಡರ್ ಸದಿಶಗಳು: ವಿಂಡೋ ಪಠ್ಯದ ಹ್ಯಾಶ್, ಕಲಿತ ಎಂಬೆಡಿಂಗ್ ಅಲ್ಲ.',
-  connectDatabase: 'ಡೇಟಾಬೇಸ್ ಸಂಪರ್ಕಿಸಿ',
-  howTitle: 'ಇದು ಹೇಗೆ',
-  howEmphasis: 'ಕೆಲಸ ಮಾಡುತ್ತದೆ',
-  howSubtitle: 'ಅಪ್‌ಲೋಡ್‌ನಿಂದ ಪ್ಲೇ ಮಾಡಬಹುದಾದ ಉತ್ತರದವರೆಗೆ ವೀಡಿಯೊದ ಹಾದಿ.',
-  testsTitle: 'ಅಂಚಿನ ಪ್ರಕರಣಗಳು',
-  testsSubtitle: 'ಸುಲಭ ದೃಶ್ಯಾವಳಿಯಲ್ಲಿ ಕೆಲಸ ತೋರಿಸುವ ಬದಲು ಆರ್ಕಿಟೆಕ್ಚರ್‌ನ ನಿರ್ದಿಷ್ಟ ಊಹೆಯನ್ನು ಒತ್ತಡಕ್ಕೆ ಒಳಪಡಿಸುವ ಇನ್‌ಪುಟ್‌ಗಳು.',
-  placeholderBanner: 'ಈ ಪುಟದ ಅಳತೆಗಳು ಪ್ಲೇಸ್‌ಹೋಲ್ಡರ್, ಅಳೆದ ಫಲಿತಾಂಶಗಳಲ್ಲ.',
-  placeholderBannerBody: 'ಪ್ರತಿ ಕಾರ್ಡ್ ಪ್ಲೇಸ್‌ಹೋಲ್ಡರ್ ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ.',
-  challengeLabel: 'ಸವಾಲು',
-  handledLabel: 'ಆರ್ಕಿಟೆಕ್ಚರ್ ಇದನ್ನು ಹೇಗೆ ನಿಭಾಯಿಸುತ್ತದೆ',
-  queryLabel: 'ಪ್ರಶ್ನೆ',
-  tryItOut: 'ಪ್ರಯತ್ನಿಸಿ',
-  runningLabel: 'ನಡೆಯುತ್ತಿದೆ…',
-  walkthroughDone: 'ಸ್ಕ್ರಿಪ್ಟೆಡ್ ಮರುಪ್ಲೇ, ನೇರ ರನ್ ಅಲ್ಲ.',
-  developerTitle: 'ಡೆವಲಪರ್',
-  developerSubtitle: 'ಈ ಬ್ರೌಸರ್‌ಗಾಗಿ ರನ್‌ಟೈಮ್ ಸಂರಚನೆ.',
-  deploymentProfile: 'ನಿಯೋಜನೆ ಪ್ರೊಫೈಲ್',
-  deploymentProfileHint: 'ಮಾದರಿಗಳು ಎಲ್ಲಿ ಚಲಿಸುತ್ತವೆ. ಇದು ಸದಿಶ ಒಪ್ಪಂದವನ್ನು ನಿರ್ಧರಿಸುತ್ತದೆ.',
-  vectorStore: 'ಸದಿಶ ಸಂಗ್ರಹ',
-  vectorStoreHint: 'ಸೂಚಿಕೆ ವಿಂಡೋಗಳನ್ನು ಎಲ್ಲಿ ಬರೆಯಲಾಗುತ್ತದೆ.',
-  queryModelLabel: 'ಪ್ರಶ್ನೆ ಮಾದರಿ',
-  queryModelHint: 'ಹುಡುಕಾಟ ನಡೆದಾಗ ಹೊಂದಾಣಿಕೆಯ ವಿಭಾಗಗಳನ್ನು ಕಂಡುಹಿಡಿಯುತ್ತದೆ.',
-  indexModelLabel: 'ಸೂಚಿಕೆ ಮಾದರಿ',
-  indexModelHint: 'ದೃಶ್ಯಾವಳಿಯನ್ನು ವಿಂಡೋಗಳಾಗಿ ವಿಭಜಿಸುತ್ತದೆ.',
-  apiKeysLabel: 'API ಕೀಲಿಗಳು',
-  apiKeysHint: 'ವಿನಂತಿಯೊಂದಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ, ಡಿಸ್ಕ್‌ನಲ್ಲಿ ಎಂದಿಗೂ ಬರೆಯಲಾಗುವುದಿಲ್ಲ.',
-  activeLabel: 'ಸಕ್ರಿಯ',
-  stageModels: 'ಹಂತದ ಮಾದರಿಗಳು',
-  namedVectors: 'ಹೆಸರಿಸಿದ ಸದಿಶಗಳು',
-  productName: 'ಅಪರ್ಚರ್',
-  navQuery: 'ಹುಡುಕಾಟ',
-  nativeName: 'ಕನ್ನಡ',
-  heroTitle: 'ನಿಮ್ಮ ದೃಶ್ಯಾವಳಿಯನ್ನು ಕೇಳಿ',
-  heroEmphasis: 'ಏನನ್ನಾದರೂ',
-  heroSubtitle:
-    'ವೀಡಿಯೊ ಸಂಗ್ರಹಗಳಲ್ಲಿ ಸಹಜ ಭಾಷಾ ಹುಡುಕಾಟ, ನಿಮ್ಮ ಭಾಷೆಯಲ್ಲಿ ಕೇಳಿ, ನಿಖರವಾದ ಕ್ಷಣವನ್ನು ಪಡೆಯಿರಿ.',
-  placeholder: 'ರಾತ್ರಿ ಕೆಂಪು ಬಾಗಿಲು ತೆರೆಯುತ್ತಿರುವ ವ್ಯಕ್ತಿ',
-  searchAria: 'ನಿಮ್ಮ ದೃಶ್ಯಾವಳಿಯಲ್ಲಿ ಹುಡುಕಿ',
-  runSearch: 'ಹುಡುಕಿ',
-  askByVoice: 'ಧ್ವನಿಯಲ್ಲಿ ಕೇಳಿ',
-  stopRecording: 'ರೆಕಾರ್ಡಿಂಗ್ ನಿಲ್ಲಿಸಿ',
-  discardRecording: 'ರೆಕಾರ್ಡಿಂಗ್ ತೆಗೆದುಹಾಕಿ',
-  lookingFor: 'ಹುಡುಕುತ್ತಿರುವುದು',
-  spokenRequest: 'ಮಾತನಾಡಿದ ವಿನಂತಿ',
-  change: 'ಬದಲಾಯಿಸಿ',
-  whereToLook: 'ನಾನು ಎಲ್ಲಿ ಹುಡುಕಬೇಕು?',
-  uploadFootage: 'ದೃಶ್ಯಾವಳಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ',
-  searchLibrary: 'ಅಸ್ತಿತ್ವದಲ್ಲಿರುವ ಗ್ರಂಥಾಲಯ ಹುಡುಕಿ',
-  footage: 'ದೃಶ್ಯಾವಳಿ',
-  fileHint: 'MP4, WebM, MOV, AVI ಅಥವಾ MKV.',
-  dropHint: 'ಇಲ್ಲಿ ವೀಡಿಯೊ ಬಿಡಿ, ಅಥವಾ ಆಯ್ಕೆ ಮಾಡಲು ಕ್ಲಿಕ್ ಮಾಡಿ',
-  findTheMoment: 'ಆ ಕ್ಷಣವನ್ನು ಹುಡುಕಿ',
-  searching: 'ಹುಡುಕಲಾಗುತ್ತಿದೆ…',
-  nothingIndexed: 'ಇನ್ನೂ ಏನೂ ಸೂಚಿಕೆಯಾಗಿಲ್ಲ',
-  nothingIndexedBody:
-    'ಈ ಯಂತ್ರದಲ್ಲಿ ಸದ್ಯಕ್ಕೆ ಯಾವುದೇ ಸೂಚಿಕೆ ಗ್ರಂಥಾಲಯವಿಲ್ಲ. ಬದಲಿಗೆ ದೃಶ್ಯಾವಳಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ, ಅದನ್ನು ನೇರವಾಗಿ ಹುಡುಕಲಾಗುತ್ತದೆ.',
-  watchingFootage: 'ದೃಶ್ಯಾವಳಿ ನೋಡಲಾಗುತ್ತಿದೆ',
-  moments: 'ಕ್ಷಣಗಳು',
-  momentsEmptyPrompt: 'ಮೇಲೆ ಪ್ರಶ್ನೆ ಕೇಳಿ, ನಂತರ ಹುಡುಕಲು ದೃಶ್ಯಾವಳಿ ಆಯ್ಕೆಮಾಡಿ.',
-  noMatches: 'ಹೊಂದಾಣಿಕೆಯ ಕ್ಷಣಗಳಿಲ್ಲ',
-  noMatchesBody: 'ಈ ದೃಶ್ಯಾವಳಿಯಲ್ಲಿ ಆ ವಿವರಣೆಗೆ ಏನೂ ಹೊಂದಲಿಲ್ಲ. ಬೇರೆ ರೀತಿಯಲ್ಲಿ ವಿವರಿಸಿ.',
-  resultsFor: 'ಫಲಿತಾಂಶಗಳು',
-  searchedFor: 'ಹುಡುಕಿದ್ದು',
-  viewMoments: 'ಕ್ಷಣಗಳನ್ನು ನೋಡಿ',
-  newSearch: 'ಹೊಸ ಹುಡುಕಾಟ',
-  startOver: 'ಮತ್ತೆ ಪ್ರಾರಂಭಿಸಿ',
-  navHowItWorks: 'ಇದು ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ',
-  navUpload: 'ಪೂರ್ವಸಂಸ್ಕರಣೆ',
-  navTests: 'ಪರೀಕ್ಷೆಗಳು',
-  navDeveloper: 'ಡೆವಲಪರ್',
-  matchSuffix: 'ಹೊಂದಾಣಿಕೆ',
+ 
+ 
+e
+r
+r
+o
+r
+R
+a
+t
+e
+L
+i
+m
+i
+t
+e
+d
+:
+ 
+'
+ಹ
+ೆ
+ಚ
+್
+ಚ
+ು
+ 
+ವ
+ಿ
+ನ
+ಂ
+ತ
+ಿ
+ಗ
+ಳ
+ು
+.
+ 
+{
+r
+e
+t
+r
+y
+A
+f
+t
+e
+r
 }
+ 
+ಸ
+ೆ
+ಕ
+ೆ
+ಂ
+ಡ
+ು
+ಗ
+ಳ
+ 
+ನ
+ಂ
+ತ
+ರ
+ 
+ಪ
+್
+ರ
+ಯ
+ತ
+್
+ನ
+ಿ
+ಸ
+ಿ
+।
+'
+,
 
-const bn: Strings = {
-  ...en,
-  navDesign: 'নকশা',
-  productName: 'অ্যাপারচার',
-  navQuery: 'অনুসন্ধান',
-  nativeName: 'বাংলা',
-  heroTitle: 'আপনার ফুটেজকে জিজ্ঞাসা করুন',
-  heroEmphasis: 'যা খুশি',
-  heroSubtitle:
-    'ভিডিও সংগ্রহে স্বাভাবিক ভাষায় অনুসন্ধান, নিজের ভাষায় জিজ্ঞাসা করুন এবং সঠিক মুহূর্তটি পান।',
-  placeholder: 'রাতে লাল দরজা খুলছেন এমন একজন ব্যক্তি',
-  searchAria: 'আপনার ফুটেজে অনুসন্ধান করুন',
-  runSearch: 'অনুসন্ধান',
-  askByVoice: 'কণ্ঠে জিজ্ঞাসা করুন',
-  stopRecording: 'রেকর্ডিং বন্ধ করুন',
-  discardRecording: 'রেকর্ডিং বাতিল করুন',
-  lookingFor: 'যা খুঁজছেন',
-  spokenRequest: 'কথিত অনুরোধ',
-  change: 'পরিবর্তন',
-  whereToLook: 'আমি কোথায় খুঁজব?',
-  uploadFootage: 'ফুটেজ আপলোড করুন',
-  searchLibrary: 'বিদ্যমান লাইব্রেরি খুঁজুন',
-  footage: 'ফুটেজ',
-  fileHint: 'MP4, WebM, MOV, AVI বা MKV।',
-  dropHint: 'এখানে ভিডিও ছাড়ুন, বা ব্রাউজ করতে ক্লিক করুন',
-  findTheMoment: 'মুহূর্তটি খুঁজুন',
-  searching: 'খোঁজা হচ্ছে…',
-  nothingIndexed: 'এখনও কিছু সূচিবদ্ধ হয়নি',
-  nothingIndexedBody:
-    'এই মেশিনে এখন কোনো সূচিবদ্ধ লাইব্রেরি নেই। পরিবর্তে ফুটেজ আপলোড করুন, সেটিই সরাসরি খোঁজা হবে।',
-  watchingFootage: 'ফুটেজ দেখা হচ্ছে',
-  moments: 'মুহূর্ত',
-  momentsEmptyPrompt: 'উপরে প্রশ্ন করুন, তারপর খোঁজার জন্য ফুটেজ বেছে নিন।',
-  noMatches: 'মিলে যাওয়া কোনো মুহূর্ত নেই',
-  noMatchesBody: 'এই ফুটেজে সেই বর্ণনার সাথে কিছু মেলেনি। অন্যভাবে বর্ণনা করুন।',
-  resultsFor: 'ফলাফল',
-  searchedFor: 'অনুসন্ধান করা হয়েছে',
-  viewMoments: 'মুহূর্ত দেখুন',
-  newSearch: 'নতুন অনুসন্ধান',
-  startOver: 'আবার শুরু করুন',
-  navHowItWorks: 'এটি কীভাবে কাজ করে',
-  navUpload: 'প্রিপ্রসেস',
-  navTests: 'পরীক্ষা',
-  navDeveloper: 'ডেভেলপার',
-  matchSuffix: 'মিল',
+
+ 
+ 
+e
+r
+r
+o
+r
+S
+e
+r
+v
+e
+r
+B
+u
+s
+y
+:
+ 
+'
+ಸ
+ರ
+್
+ವ
+ರ
+್
+ 
+ಇ
+ತ
+ರ
+ 
+ವ
+ೀ
+ಡ
+ಿ
+ಯ
+ೊ
+ 
+ವ
+ಿ
+ನ
+ಂ
+ತ
+ಿ
+ಗ
+ಳ
+せ
+て
+ 
+ব
+্
+য
+স
+్
+త
+ವ
+ಾ
+ಗ
+ಿ
+ದ
+ೆ
+.
+ 
+ಸ
+್
+ವ
+ಲ
+್
+ಪ
+ 
+ಸ
+ಮ
+ಯ
+ದ
+ 
+ನ
+ಂ
+ತ
+ರ
+ 
+ಪ
+್
+ರ
+ಯ
+ತ
+್
+ನ
+ಿ
+ಸ
+ಿ
+।
+'
+,
+
+
+ 
+ 
+e
+r
+r
+o
+r
+S
+e
+r
+v
+e
+r
+B
+u
+d
+g
+e
+t
+E
+x
+h
+a
+u
+s
+t
+e
+d
+:
+ 
+'
+ಸ
+ರ
+್
+ವ
+ರ
+್
+‌
+ನ
+ 
+ದ
+ೈ
+ನ
+ಿ
+ಕ
+ 
+ಬ
+ಜ
+ೆ
+ಟ
+್
+ 
+শ
+ে
+ষ
+ಾ
+ಗ
+ಿ
+ದ
+ೆ
+.
+ 
+ನ
+ಂ
+ತ
+ರ
+ 
+ಪ
+್
+ರ
+ಯ
+ತ
+್
+ನ
+ಿ
+ಸ
+ಿ
+।
+'
+,
+
+
+ 
+ 
+e
+r
+r
+o
+r
+L
+i
+b
+r
+a
+r
+y
+I
+d
+R
+e
+q
+u
+i
+r
+e
+d
+:
+ 
+'
+ಲ
+ೈ
+ಬ
+್
+ರ
+ೆ
+ರ
+ಿ
+ 
+ಐ
+ಡ
+ೀ
+ 
+ಅ
+ಗ
+ತ
+್
+ಯ
+ವ
+ಿ
+ದ
+ೆ
+.
+ 
+ರ
+ಿ
+ಫ
+್
+ರ
+ೆ
+ಶ
+್
+ 
+ಮ
+ಾ
+ಡ
+ಿ
+ 
+ಪ
+ು
+ನ
+ಃ
+ 
+ಪ
+್
+ರ
+ಯ
+ತ
+್
+ನ
+ಿ
+ಸ
+ಿ
+।
+'
+,
+
+
+ 
+ 
+e
+r
+r
+o
+r
+L
+o
+c
+a
+l
+M
+o
+d
+e
+l
+s
+U
+n
+a
+v
+a
+i
+l
+a
+b
+l
+e
+:
+ 
+'
+ಸ
+್
+ಥ
+ಳ
+ೀ
+ಯ
+ 
+ಕ
+್
+ವ
+ೆ
+ರ
+ಿ
+ 
+ಮ
+ಾ
+ಡ
+ೆ
+ಲ
+್
+ 
+ಸ
+್
+ಟ
+್
+ಯ
+ಾ
+ಕ
+್
+ 
+ಈ
+ 
+ಪ
+್
+ಲ
+ಾ
+ಟ
+್
+‌
+ಫ
+ಾ
+ರ
+್
+ಮ
+್
+‌
+ನ
+ಲ
+್
+ಲ
+ಿ
+ 
+ಲ
+ಭ
+್
+ಯ
+ವ
+ಿ
+ಲ
+್
+ಲ
+.
+'
+,
+
+
+ 
+ 
+e
+r
+r
+o
+r
+U
+n
+k
+n
+o
+w
+n
+:
+ 
+'
+ಅ
+ನ
+ಿ
+ರ
+ೀ
+ಕ
+್
+ಷ
+ಿ
+ತ
+ 
+ದ
+ೋ
+ಷ
+ 
+e
+x
+p
+e
+n
+s
+e
+i
+v
+a
+b
+l
+e
+ 
+s
+u
+r
+e
+ 
+ನ
+ನ
+ಗ
+ೆ
+.
+'
+,
+
+
+ 
+ 
+d
+e
+v
+e
+l
+o
+p
+e
+r
+P
+a
+g
+e
+L
+i
+n
+k
+:
+ 
+'
+ಡ
+ೆ
+ವ
+ಲ
+ಪ
+ர
+்
+ 
+ಪ
+ು
+ಟ
+ಕ
+್
+ಕ
+ೆ
+ 
+ಹ
+ೋ
+ಗ
+ಿ
+'
+,
+
+
 }
 
 const ta: Strings = {
