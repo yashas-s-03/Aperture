@@ -157,6 +157,30 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+## Scripts
+
+### Smoke testing
+
+The `scripts/` directory contains smoke-test scripts for verifying deployments:
+
+- **`scripts/smoke_hosted.py`** — Tests a running backend deployment. Checks `/api/runtime/profiles`, `/api/runtime/limits`, `/health/ready`, console route availability, security headers, CORS, library scoping, and API-key-required behavior.
+
+  ```bash
+  python scripts/smoke_hosted.py \
+      --base-url https://your-backend.onrender.com \
+      --origin https://your-frontend.vercel.app \
+      --expect-server-key off \
+      --expect-docs off \
+      --expect-console off \
+      --expect-metrics off
+  ```
+
+- **`scripts/docker_smoke.py`** — Builds the Docker image, runs it with no keys, waits for the healthcheck, runs `smoke_hosted.py` against it, and asserts container-only facts (non-root user, torch not importable, `ENABLE_CONSOLE_ROUTES=false`).
+
+  ```bash
+  python scripts/docker_smoke.py
+  ```
+
 ## Tests
 
 ```powershell

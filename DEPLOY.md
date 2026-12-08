@@ -187,6 +187,58 @@ inlined at **build** time, so redeploy the frontend after changing it.
 
 ## Known constraints in production
 
+## Staging checklist
+
+Before deploying to production, run the smoke test scripts to verify the
+backend is correctly configured:
+
+1. **Build and smoke-test the Docker image locally:**
+
+   ```bash
+   # Build the image
+   docker build -t aperture:smoke .
+
+   # Run the smoke test script (builds, runs, tests, cleans up)
+   python scripts/docker_smoke.py
+   ```
+
+   The `docker_smoke.py` script builds the image, runs it with no keys on a
+   free port, waits for the healthcheck, runs `scripts/smoke_hosted.py`
+   against it, asserts container-only facts (non-root user, torch not
+   importable, `ENABLE_CONSOLE_ROUTES=false`), and removes the container.
+
+2. **Smoke test a live deployment:**
+
+   ```bash
+   # Test against a running deployment
+   python scripts/smoke_hosted.py \
+       --base-url https://your-backend.onrender.com \
+       --origin https://your-frontend.vercel.app \
+       --expect-server-key off \
+       --expect-docs off \
+       --expect-console off \
+       --expect-metrics off
+   ```
+
+   This checks:
+   - `/api/runtime/profiles` returns 200
+   - `/api/runtime/limits` returns 200 with only numeric/boolean values
+   - `/health/ready` returns 200
+   - Console routes (`/api/processing/jobs`) return 404
+   - `/openapi.json` returns 404 (docs disabled)
+   - `/api/runtime/metrics` returns 404 (metrics disabled)
+   - Security headers are present
+   - `X-Request-Id` is echoed back
+   - CORS preflight allows your Vercel origin
+   - `GET /api/quick/library/videos` without `X-Library-Id` returns 400
+   - Anonymous `POST /api/quick/search` returns 400 `api_key_required`
+
+   See `scripts/smoke_hosted.py --help` for all options.
+
+---
+
+## Known constraints in production
+
 - **Cold starts.** Render's free tier sleeps after inactivity; the first
   request can take ~50s to wake. Use a paid instance for a live demo.
 - **Upload time.** A 600 MB video over a conference connection is the slowest
