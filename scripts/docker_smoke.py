@@ -14,11 +14,9 @@ fakes.  If Docker is unavailable here, say it was not run.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 
@@ -56,7 +54,7 @@ def run_container(tag: str = "aperture:smoke") -> tuple[bool, str, str | None]:
             "-p",
             f"127.0.0.1:{port}:{port}",
             "-e",
-            f"ALLOWED_ORIGINS=http://127.0.0.1:9999",
+            "ALLOWED_ORIGINS=http://127.0.0.1:9999",
             "-e",
             f"PORT={port}",
             tag,

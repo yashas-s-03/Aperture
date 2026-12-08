@@ -64,8 +64,9 @@ from .runtime_limits import (
     configure_logging,
     cors_allowed_origins,
     cors_allow_origin_regex,
-    enable_metrics,
+    enable_api_docs,
     enable_console_routes,
+    enable_metrics,
     log_client_ip,
     max_upload_megabytes,
     max_video_seconds,
@@ -129,7 +130,13 @@ async def lifespan(app: FastAPI):
         _sweeper_thread.join(timeout=5)
 
 
-app = FastAPI(title="Processing Debug API", lifespan=lifespan)
+app = FastAPI(
+    title="Processing Debug API",
+    lifespan=lifespan,
+    docs_url=None if not enable_api_docs() else "/docs",
+    redoc_url=None if not enable_api_docs() else "/redoc",
+    openapi_url=None if not enable_api_docs() else "/openapi.json",
+)
 logger = logging.getLogger(__name__)
 configure_logging()
 

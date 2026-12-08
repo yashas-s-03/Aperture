@@ -24,6 +24,7 @@ from processing_indexing.runtime_limits import (
     configure_logging,
     cors_allowed_origins,
     cors_allow_origin_regex,
+    enable_api_docs,
 )
 from processing_indexing.runtime_profiles import redact_validation_errors
 from query_retrieval import config, encoders
@@ -87,7 +88,13 @@ QUERY_ROUTE_CLASSES = ROUTE_CLASSES + (
     RouteClass("/health", None, "exempt", "query health is cheap"),
 )
 
-app = FastAPI(title="Query & Retrieval Module", version="0.2.0")
+app = FastAPI(
+    title="Query & Retrieval Module",
+    version="0.2.0",
+    docs_url=None if not enable_api_docs() else "/docs",
+    redoc_url=None if not enable_api_docs() else "/redoc",
+    openapi_url=None if not enable_api_docs() else "/openapi.json",
+)
 app.add_middleware(
     RequestGuardMiddleware, route_classes=QUERY_ROUTE_CLASSES
 )

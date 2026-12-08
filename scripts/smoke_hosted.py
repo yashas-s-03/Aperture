@@ -26,13 +26,11 @@ Can be unit-tested against a local fake server.
 from __future__ import annotations
 
 import argparse
-import http.client
 import json
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
 
 
 def http_request(
@@ -143,7 +141,7 @@ def check_header_value(
 def check_json_body(result: tuple[int, dict[str, str], bytes]) -> tuple[bool, str]:
     _, _, body = result
     try:
-        data = json.loads(body)
+        json.loads(body)
         return True, f"valid JSON ({len(body)} bytes)"
     except (json.JSONDecodeError, UnicodeDecodeError):
         return False, f"invalid JSON: {body[:100]}"
@@ -153,14 +151,14 @@ def check_only_numbers_booleans(result: tuple[int, dict[str, str], bytes]) -> tu
     """Check that JSON body contains only numbers and booleans."""
     _, _, body = result
     try:
-        data = json.loads(body)
+        parsed = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return False, f"invalid JSON: {body[:100]}"
 
-    if not isinstance(data, dict):
+    if not isinstance(parsed, dict):
         return False, "top level is not an object"
 
-    for k, v in data.items():
+    for k, v in parsed.items():
         if not isinstance(v, (bool, int, float)):
             return False, f"key {k} is not a number/boolean: {type(v).__name__}"
     return True, "all values are numbers/booleans"
@@ -239,12 +237,9 @@ def main() -> int:
     # 7. Security headers present
     r = http_request("GET", f"{args.base_url}/api/runtime/profiles")
     security_headers = ["x-content-type-options", "x-frame-options", "referrer-policy"]
-    all_sec_ok = True
     for h in security_headers:
         ok, detail = check_header_present(r, h)
         check(f"security header {h}", ok, detail)
-        if not ok:
-            all_sec_ok = False
 
     # 8. X-Request-Id echoed
     rid = "smoke-test-request-12345"

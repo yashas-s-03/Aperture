@@ -214,3 +214,13 @@ def trusted_proxy_hops() -> int:
     """
 
     return _int_env("TRUSTED_PROXY_HOPS", 1, minimum=1)
+
+
+def enable_api_docs() -> bool:
+    """Whether API docs (OpenAPI, /docs, /redoc) are exposed.
+
+    The Docker image sets this to ``false`` so the hosted image serves only
+    the Vite app without OpenAPI endpoints.
+    """
+
+    return _bool_env("ENABLE_API_DOCS", True)
