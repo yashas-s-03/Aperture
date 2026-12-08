@@ -621,7 +621,8 @@ def quick_voice_query(
                 operation_name="voice_query",
             )
         except GeminiRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.warning("voice query failed")
+            raise HTTPException(status_code=502, detail="Voice query failed") from exc
 
         return {
             "query": str(payload.get("query") or "").strip(),
@@ -789,7 +790,8 @@ def quick_search(
                 )
             except OpenAIRuntimeError as exc:
                 shutil.rmtree(workspace, ignore_errors=True)
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                logger.warning("OpenAI moment generation failed")
+                raise HTTPException(status_code=502, detail="Indexing failed") from exc
             diagnostics_payload["frames_sampled"] = frames_sampled
             diagnostics_payload["provider"] = "openai"
             moments = _coerce_moments(payload, duration)
@@ -917,7 +919,8 @@ def quick_search(
                 )
             except GeminiRuntimeError as exc:
                 shutil.rmtree(workspace, ignore_errors=True)
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                logger.warning("quick search failed")
+                raise HTTPException(status_code=502, detail="Search failed") from exc
             diagnostics_payload = diagnostics.as_dict()
             diagnostics_payload["provider"] = "gemini"
             moments = _coerce_moments(payload, duration)

@@ -338,11 +338,11 @@ def index_drive_folder(
                 indexed.append(
                     {"id": item["id"], "name": item["name"], "windows": len(windows)}
                 )
-            except HTTPException as exc:
-                failures.append({"name": item["name"], "error": str(exc.detail)[:160]})
-            except Exception as exc:  # noqa: BLE001 - one bad video must not stop the run
-                logger.warning("indexing %s failed: %s", item["name"], exc)
-                failures.append({"name": item["name"], "error": str(exc)[:160]})
+            except HTTPException:
+                failures.append({"name": item["name"], "error": "Drive request failed"})
+            except Exception:  # noqa: BLE001 - one bad video must not stop the run
+                logger.warning("indexing %s failed", item["name"])
+                failures.append({"name": item["name"], "error": "Drive request failed"})
             finally:
                 # Discard the download immediately; only text is kept.
                 local.unlink(missing_ok=True)
@@ -475,10 +475,10 @@ def library_media(
 
     try:
         upstream = urllib.request.urlopen(auth_request(url, key), timeout=600)
-    except urllib.error.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Drive refused playback ({exc.code}).") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach Drive: {exc}") from exc
+    except urllib.error.HTTPError:
+        raise HTTPException(status_code=502, detail="Drive refused playback.") from None
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Could not reach Drive") from None
 
     def chunks():
         try:

@@ -104,14 +104,14 @@ def _get(url: str, api_key: str, timeout: int = 60) -> bytes:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Drive refused the request ({exc.code}): {detail}. Check the "
-                    "folder is shared with 'anyone with the link' and that the "
-                    "Drive API is enabled for this key."
+                    "Drive refused the request. Check the folder is shared with "
+                    "'anyone with the link' and that the Drive API is enabled "
+                    "for this key."
                 ),
             ) from exc
-        raise HTTPException(status_code=502, detail=f"Drive error {exc.code}: {detail}") from exc
+        raise HTTPException(status_code=502, detail="Drive error") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach Drive: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Could not reach Drive") from exc
 
 
 def list_drive_videos(*, folder: str, api_key: str, max_videos: int = 50) -> dict[str, object]:
@@ -185,12 +185,12 @@ def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
         ) as response, destination.open("wb") as handle:
             try:
                 copy_upload_limited(response, handle)
-            except UploadTooLargeError as exc:
-                raise HTTPException(status_code=413, detail=str(exc)) from exc
+            except UploadTooLargeError:
+                raise
     except urllib.error.HTTPError as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"Drive would not return that file ({exc.code}).",
+            detail="Drive would not return that file.",
         ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not download from Drive: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Could not download from Drive") from exc

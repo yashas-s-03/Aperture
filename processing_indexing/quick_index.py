@@ -195,7 +195,8 @@ def index_video_file(
                 response_schema=_INDEX_SCHEMA,
             )
         except OpenAIRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.warning("OpenAI indexing failed")
+            raise HTTPException(status_code=502, detail="Indexing failed") from exc
         provider, frames_sampled = "openai", len(frames)
     else:
         runtime = GoogleGenAIRuntime(api_key=api_key)
@@ -209,7 +210,8 @@ def index_video_file(
                 operation_name="quick_index",
             )
         except GeminiRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.warning("quick index failed")
+            raise HTTPException(status_code=502, detail="Indexing failed") from exc
         provider, frames_sampled = "gemini", 0
 
     request_id = uuid.uuid4().hex
@@ -328,7 +330,8 @@ def quick_index(
                     response_schema=_INDEX_SCHEMA,
                 )
             except OpenAIRuntimeError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                logger.warning("OpenAI indexing failed")
+                raise HTTPException(status_code=502, detail="Indexing failed") from exc
         else:
             frames_sampled = 0
             provider = "gemini"
@@ -343,7 +346,8 @@ def quick_index(
                     operation_name="quick_index",
                 )
             except GeminiRuntimeError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                logger.warning("quick index failed")
+                raise HTTPException(status_code=502, detail="Indexing failed") from exc
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 

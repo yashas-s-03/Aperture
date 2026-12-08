@@ -638,7 +638,7 @@ def start_job(job_id: str):
         return manager.start(job_id).public()
     except KeyError as exc:
         raise HTTPException(404, "Job not found") from exc
-    except RuntimeError as exc:
+    except RuntimeError:
         raise HTTPException(409, detail="Processing job could not be started.")
 
 
