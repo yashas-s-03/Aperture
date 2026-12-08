@@ -203,3 +203,14 @@ def enable_metrics() -> bool:
     """Whether in-memory request counters are exposed at /api/runtime/metrics."""
 
     return _bool_env("ENABLE_METRICS", False)
+
+
+def trusted_proxy_hops() -> int:
+    """How many proxy hops to trust when parsing ``X-Forwarded-For``.
+
+    Only used when ``TRUST_PROXY_HEADERS`` is enabled.  Counts from the right
+    (closest to this server) so a chain of trusted proxies is stripped before
+    reading the client address.
+    """
+
+    return _int_env("TRUSTED_PROXY_HOPS", 1, minimum=1)

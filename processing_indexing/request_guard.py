@@ -19,6 +19,8 @@ Routes whose path ends with an entry in ``EXEMPT_SUFFIXES`` (for example
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import threading
 import time
 from collections import deque
@@ -28,12 +30,19 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from .observability import (
+    inc_heavy_concurrency_rejected,
+    inc_heavy_rate_limited,
+    inc_proxy_header_ignored,
+)
 from .runtime_limits import (
     max_concurrent_heavy_requests,
     rate_limit_per_minute,
+    trusted_proxy_hops,
     trust_proxy_headers,
 )
-from .observability import inc_heavy_concurrency_rejected, inc_heavy_rate_limited
+
+logger = logging.getLogger(__name__)
 
 _WINDOW_SECONDS = 60.0
 
@@ -159,15 +168,53 @@ class HeavyRequestGate:
                 self._in_flight -= 1
 
 
+_WARNED_PROXY_HEADERS_OFF = False
+
+
 def client_identifier(scope: dict[str, Any]) -> str:
-    """Identify a client without trusting spoofable headers by default."""
+    """Identify a client without trusting spoofable headers by default.
+
+    When ``TRUST_PROXY_HEADERS`` is enabled, the rightmost
+    ``TRUSTED_PROXY_HOPS`` entry of ``X-Forwarded-For`` is used (counting from
+    the right, i.e. closest to this server), validated with
+    :mod:`ipaddress`.  Missing, short, or invalid values fall back to the
+    socket peer.
+
+    When ``TRUST_PROXY_HEADERS`` is off but a request carries
+    ``X-Forwarded-For``, a single warning is logged per process and
+    ``proxy_header_ignored_total`` is incremented: every client then shares
+    one rate-limit bucket.
+    """
+
+    global _WARNED_PROXY_HEADERS_OFF
+
+    headers = dict(scope.get("headers", []))
+    forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1").strip()
 
     if trust_proxy_headers():
-        for name, value in scope.get("headers", []):
-            if name.lower() == b"x-forwarded-for":
-                first = value.decode("latin-1").split(",")[0].strip()
-                if first:
-                    return first
+        hops = trusted_proxy_hops()
+        entries = [part.strip() for part in forwarded.split(",") if part.strip()]
+        # Count from the right: closest to this server first.
+        index = len(entries) - hops
+        if index < 0:
+            # Not enough entries: fall back to the socket peer.
+            pass
+        else:
+            candidate = entries[index]
+            try:
+                ipaddress.ip_address(candidate)
+                return candidate
+            except ValueError:
+                pass
+    else:
+        if forwarded and not _WARNED_PROXY_HEADERS_OFF:
+            logger.warning(
+                "requests arrive via a proxy but TRUST_PROXY_HEADERS is off; "
+                "all clients share one rate-limit bucket"
+            )
+            inc_proxy_header_ignored()
+            _WARNED_PROXY_HEADERS_OFF = True
+
     client = scope.get("client")
     if client:
         return str(client[0])

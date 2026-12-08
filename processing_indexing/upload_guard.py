@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from typing import BinaryIO
 
+from fastapi import HTTPException
+
 from .runtime_limits import max_upload_bytes
 
 _BLOCK = 1024 * 1024
 
 
-class UploadTooLargeError(Exception):
+class UploadTooLargeError(HTTPException):
     """Raised when a streamed upload exceeds the configured byte limit."""
 
     def __init__(self, limit_bytes: int | None = None) -> None:
@@ -21,8 +23,11 @@ class UploadTooLargeError(Exception):
         self.limit_bytes = max_upload_bytes() if limit_bytes is None else limit_bytes
         self.limit_mb = max(1, self.limit_bytes // (1024 * 1024))
         super().__init__(
-            f"The upload is larger than the {self.limit_mb} MB limit. "
-            "Choose a smaller file or raise MAX_UPLOAD_MB on the server."
+            status_code=413,
+            detail=(
+                f"The upload is larger than the {self.limit_mb} MB limit. "
+                "Choose a smaller file or raise MAX_UPLOAD_MB on the server."
+            ),
         )
 
 

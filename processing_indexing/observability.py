@@ -68,6 +68,24 @@ def inc_heavy_concurrency_rejected() -> None:
     _inc("heavy_concurrency_rejected_total")
 
 
+def inc_proxy_header_ignored() -> None:
+    _inc("proxy_header_ignored_total")
+
+
+def error_payload(detail: str, code: str | None = None) -> dict[str, Any]:
+    """Build a safe error body that never leaks exception text.
+
+    Always includes the current request id so clients can correlate with logs.
+    """
+    body: dict[str, Any] = {"detail": detail}
+    if code is not None:
+        body["code"] = code
+    rid = current_request_id()
+    if rid:
+        body["request_id"] = rid
+    return body
+
+
 # --- Request ID / access-log middleware ---------------------------------------
 
 

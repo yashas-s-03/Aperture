@@ -76,6 +76,7 @@ from .observability import (
     AccessLogMiddleware,
     RequestIdMiddleware,
     counters,
+    error_payload,
     health_ready,
     uptime_seconds,
 )
@@ -215,7 +216,26 @@ async def _api_key_required_handler(_request, exc):
 async def _server_key_budget_exhausted_handler(_request, exc):
     return JSONResponse(
         status_code=429,
-        content={"detail": exc.detail, "code": exc.code},
+        content=error_payload(exc.detail, exc.code),
+    )
+
+
+@app.exception_handler(UploadTooLargeError)
+async def _upload_too_large_handler(_request, exc):
+    return JSONResponse(
+        status_code=413,
+        content=error_payload(exc.detail, exc.code),
+    )
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(_request, exc):
+    """Render every HTTPException through the safe error payload so no
+    provider text leaks into response bodies and every error carries the
+    request id."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_payload(exc.detail, getattr(exc, "code", None)),
     )
 
 
@@ -450,7 +470,7 @@ def _runtime_http_error(exc: Exception) -> HTTPException:
         return HTTPException(404, "Runtime session was not found")
     if isinstance(exc, RuntimeProfileError):
         # Runtime-profile validation errors name fields but never echo a key.
-        return HTTPException(400, str(exc))
+        return HTTPException(400, detail="Invalid runtime session configuration.")
     # Do not log the exception text or traceback here: a third-party client or
     # malformed request can embed a credential in either one.
     logger.error("Unexpected runtime-session failure (%s)", type(exc).__name__)
@@ -598,13 +618,13 @@ async def create_job(video: UploadFile = File(...), configuration: str = Form("{
         # it in a BytesIO first (a large upload would otherwise double in RAM).
         try:
             job = manager.create(video.filename or "", video.file, config)
-        except UploadTooLargeError as exc:
-            raise HTTPException(413, str(exc)) from exc
+        except UploadTooLargeError:
+            raise
         finally:
             await video.close()
         return job.public()
-    except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, str(exc))
+    except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError):
+        raise HTTPException(400, detail="Invalid job configuration.")
 
 
 @app.get("/api/processing/jobs/{job_id}")
@@ -619,7 +639,7 @@ def start_job(job_id: str):
     except KeyError as exc:
         raise HTTPException(404, "Job not found") from exc
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
+        raise HTTPException(409, detail="Processing job could not be started.")
 
 
 @app.post("/api/processing/jobs/{job_id}/cancel")

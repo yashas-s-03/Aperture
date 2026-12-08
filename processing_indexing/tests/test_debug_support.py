@@ -244,7 +244,11 @@ def test_unreadable_uploaded_video_returns_400(tmp_path, monkeypatch):
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Video has no video stream"
+    body = response.json()
+    # Error text must not leak provider details; a generic message is used.
+    assert body["detail"] == "Invalid job configuration."
+    assert "request_id" in body
+    assert "Video has no video stream" not in body["detail"]
 
 
 def test_cache_invalidation_rules():

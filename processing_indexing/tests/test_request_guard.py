@@ -122,7 +122,53 @@ def test_client_identifier_honours_forwarded_header_when_enabled(monkeypatch):
         "client": ("10.0.0.1", 1234),
         "headers": [(b"x-forwarded-for", b"203.0.113.9, 10.0.0.1")],
     }
-    assert client_identifier(scope) == "203.0.113.9"
+    # TRUSTED_PROXY_HOPS defaults to 1: take the rightmost entry.
+    assert client_identifier(scope) == "10.0.0.1"
+
+
+def test_client_identifier_trusted_proxy_hops_skips_right_entries(monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    scope = {
+        "client": ("10.0.0.1", 1234),
+        "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8, 9.10.11.12")],
+    }
+    # 2 positions from the right: entries[-2] = "5.6.7.8".
+    assert client_identifier(scope) == "5.6.7.8"
+
+
+def test_client_identifier_invalid_forwarded_for_falls_back_to_peer(monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    scope = {
+        "client": ("10.0.0.1", 1234),
+        "headers": [(b"x-forwarded-for", b"not-an-ip")],
+    }
+    assert client_identifier(scope) == "10.0.0.1"
+
+
+def test_client_identifier_short_forwarded_for_falls_back_to_peer(monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "5")
+    scope = {
+        "client": ("10.0.0.1", 1234),
+        "headers": [(b"x-forwarded-for", b"203.0.113.9")],
+    }
+    assert client_identifier(scope) == "10.0.0.1"
+
+
+def test_client_identifier_warns_when_proxy_headers_off(monkeypatch, caplog):
+    monkeypatch.delenv("TRUST_PROXY_HEADERS", raising=False)
+    # Reset the module-level warning flag so the warning fires.
+    import processing_indexing.request_guard as rg
+
+    rg._WARNED_PROXY_HEADERS_OFF = False
+    scope = {
+        "client": ("10.0.0.1", 1234),
+        "headers": [(b"x-forwarded-for", b"203.0.113.9")],
+    }
+    with caplog.at_level("WARNING", logger="processing_indexing.request_guard"):
+        assert client_identifier(scope) == "10.0.0.1"
+    assert "TRUST_PROXY_HEADERS is off" in caplog.text
 
 
 def test_polling_a_job_does_not_spend_the_heavy_budget(monkeypatch):
