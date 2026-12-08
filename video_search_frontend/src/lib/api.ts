@@ -306,7 +306,11 @@ export async function listDriveVideos(folder: string): Promise<DriveListing> {
   const key = getConnectorField('drive')
   if (key) body.append('api_key', key)
 
-  const res = await fetch(`${API_BASE_URL}/api/quick/drive/list`, { method: 'POST', body })
+  const res = await fetch(`${API_BASE_URL}/api/quick/drive/list`, {
+    method: 'POST',
+    headers: { 'X-Library-Id': getLibraryId() },
+    body,
+  })
   if (!res.ok) {
     let detail = res.statusText
     try {
@@ -395,6 +399,8 @@ export async function searchLibrary(query: string): Promise<{
 }> {
   const body = new FormData()
   body.append('query', query)
+  const key = getConnectorField('drive')
+  if (key) body.append('api_key', key)
   const res = await fetch(`${API_BASE_URL}/api/quick/library/search`, {
     method: 'POST',
     headers: { 'X-Library-Id': getLibraryId() },

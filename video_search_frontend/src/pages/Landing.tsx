@@ -6,12 +6,14 @@ import { SourceChoice, type Source } from '../components/SourceChoice'
 import { MomentResults } from '../components/MomentResults'
 import { StageSequence } from '../components/StageSequence'
 import { QueryComposer, EMPTY_ATTACHMENTS, type Attachments } from '../components/QueryComposer'
-import { runQuickSearch, SearchApiError, type QuickSearchResponse } from '../lib/api'
+import { runQuickSearch, searchLibrary, SearchApiError, type QuickSearchResponse, clipUrl } from '../lib/api'
 import type { Recording } from '../components/VoiceRecorder'
 import { LANGUAGE_OPTIONS } from '../lib/languages'
 import { stringsFor, RTL_LANGUAGES } from '../lib/i18n'
 import { QUERY_STAGES } from '../lib/stages'
 import { useLanguage } from '../lib/settings'
+import type { LibrarySearchResult } from '../lib/api'
+import { formatTimestamp } from '../lib/format'
 
 type Step = 'ask' | 'source' | 'results'
 
@@ -36,6 +38,8 @@ export function Landing() {
   const [elapsed, setElapsed] = useState(0)
   const [response, setResponse] = useState<QuickSearchResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [libraryResults, setLibraryResults] = useState<LibrarySearchResult[] | null>(null)
+  const [libraryError, setLibraryError] = useState<string | null>(null)
 
   const startedAtRef = useRef<number | null>(null)
 
@@ -89,11 +93,34 @@ export function Landing() {
   }
 
   const findMoments = async () => {
+    if (source === 'library') {
+      setBusy(true)
+      setElapsed(0)
+      setError(null)
+      setLibraryError(null)
+      setResponse(null)
+      setLibraryResults(null)
+
+      try {
+        const result = await searchLibrary(askedQuery)
+        setLibraryResults(result.results)
+        setStep('results')
+        window.setTimeout(scrollToResults, 60)
+      } catch (cause) {
+        setLibraryError(cause instanceof SearchApiError ? cause.message : t.searchFailed)
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
     if (!file) return
     setBusy(true)
     setElapsed(0)
     setError(null)
     setResponse(null)
+    setLibraryResults(null)
+    setLibraryError(null)
 
     try {
       const result = await runQuickSearch(
@@ -236,6 +263,65 @@ export function Landing() {
                         {t.newSearch}
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {source === 'library' && libraryResults !== null && (
+                  <div className="liquid-glass rounded-2xl border border-white/10 bg-ink-900/70 p-4 text-left">
+                    <p className="text-[11px] uppercase tracking-widest text-paper-300/40">
+                      {t.searchedFor}
+                    </p>
+                    <p className="mt-1 text-sm text-paper-100">“{requestLabel}”</p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={scrollToResults}
+                        className="flex-1 rounded-xl bg-glow px-4 py-2 text-sm font-medium text-black transition-opacity hover:opacity-90"
+                      >
+                        {t.viewMoments}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={startOver}
+                        className="rounded-xl border border-white/15 px-4 py-2 text-sm text-paper-300/70 transition-colors hover:border-white/30 hover:text-paper-100"
+                      >
+                        {t.newSearch}
+                      </button>
+                    </div>
+                    {libraryError && (
+                      <p className="mt-3 text-left text-sm text-red-300/90">{libraryError}</p>
+                    )}
+                    {!libraryError && libraryResults.length === 0 && (
+                      <div className="mt-3 rounded-xl border border-white/10 bg-ink-800/40 px-4 py-8 text-center">
+                        <p className="text-sm text-paper-100">{t.nothingIndexed}</p>
+                        <p className="mt-1 text-xs text-paper-300/50">{t.nothingIndexedBody}</p>
+                      </div>
+                    )}
+                    {libraryResults.length > 0 && (
+                      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                        {libraryResults.map((moment) => (
+                          <div key={`${moment.window_id}-${moment.start}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] text-paper-300/40">#{moment.start}</span>
+                              <span className="font-mono text-[11px] text-paper-300/50">
+                                {formatTimestamp(moment.start)}, {formatTimestamp(moment.end)}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-sm leading-relaxed text-paper-100">
+                              {moment.caption || moment.transcript || 'Matching moment'}
+                            </p>
+                            {moment.media_url ? (
+                              <video
+                                controls
+                                preload="metadata"
+                                src={clipUrl(moment.media_url)}
+                                className="aspect-video w-full bg-black"
+                              />
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
