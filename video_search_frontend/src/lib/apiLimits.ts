@@ -8,7 +8,7 @@ export interface ApiLimits {
 }
 
 let cachedLimits: ApiLimits | null = null
-let fetchPromise: Promise<ApiLimits> | null = null
+let fetchPromise: Promise<ApiLimits | null> | null = null
 
 /**
  * Fetch runtime limits from the backend, cached per session.

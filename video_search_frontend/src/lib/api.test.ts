@@ -4,7 +4,6 @@ import {
   listDriveVideos,
   API_BASE_URL,
 } from './api'
-import { getLibraryId } from './settings'
 
 // Mock fetch globally
 const mockFetch = vi.fn()
@@ -32,8 +31,8 @@ describe('searchLibrary', () => {
     await searchLibrary('red car')
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
-    const [url, init] = mockFetch.mock.calls[0]
-    expect(url).toBe(`${API_BASE_URL}/api/quick/library/search`)
+    const [_url, init] = mockFetch.mock.calls[0]
+    expect(_url).toBe(`${API_BASE_URL}/api/quick/library/search`)
     expect(init.method).toBe('POST')
     expect(init.headers).toMatchObject({
       'X-Library-Id': 'test-library-id-123',
@@ -72,7 +71,7 @@ describe('listDriveVideos', () => {
     await listDriveVideos('folder123')
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
-    const [url, init] = mockFetch.mock.calls[0]
+    const [_url, init] = mockFetch.mock.calls[0]
     expect(init.headers).toMatchObject({
       'X-Library-Id': 'test-library-id-123',
     })

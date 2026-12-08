@@ -7,11 +7,13 @@ import { MomentResults } from '../components/MomentResults'
 import { StageSequence } from '../components/StageSequence'
 import { QueryComposer, EMPTY_ATTACHMENTS, type Attachments } from '../components/QueryComposer'
 import { runQuickSearch, searchLibrary, SearchApiError, type QuickSearchResponse, clipUrl } from '../lib/api'
+import { getApiLimits, checkFileSize, type ApiLimits } from '../lib/apiLimits'
+import { mapApiError, parseErrorBody } from '../lib/errorMapper'
 import type { Recording } from '../components/VoiceRecorder'
 import { LANGUAGE_OPTIONS } from '../lib/languages'
 import { stringsFor, RTL_LANGUAGES } from '../lib/i18n'
 import { QUERY_STAGES } from '../lib/stages'
-import { useLanguage } from '../lib/settings'
+import { useLanguage, getApiKey } from '../lib/settings'
 import type { LibrarySearchResult } from '../lib/api'
 import { formatTimestamp } from '../lib/format'
 
@@ -41,6 +43,8 @@ export function Landing() {
   const [libraryResults, setLibraryResults] = useState<LibrarySearchResult[] | null>(null)
   const [libraryError, setLibraryError] = useState<string | null>(null)
 
+  const [limits, setLimits] = useState<ApiLimits | null>(null)
+
   const startedAtRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -56,6 +60,17 @@ export function Landing() {
       startedAtRef.current = null
     }
   }, [busy])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const limits = await getApiLimits()
+      if (!cancelled) setLimits(limits)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const stageLabels: Record<string, string> = {
     uploading: t.stageUploading,
@@ -107,7 +122,10 @@ export function Landing() {
         setStep('results')
         window.setTimeout(scrollToResults, 60)
       } catch (cause) {
-        setLibraryError(cause instanceof SearchApiError ? cause.message : t.searchFailed)
+        const err = cause instanceof SearchApiError ? cause : new SearchApiError(String(cause))
+        const parsed = parseErrorBody(err.message)
+        const mapped = mapApiError(parsed.code, parsed.detail, language)
+        setLibraryError(mapped.message)
       } finally {
         setBusy(false)
       }
@@ -115,6 +133,27 @@ export function Landing() {
     }
 
     if (!file) return
+
+    // Pre-check file size against configured limit
+    if (limits) {
+      const sizeCheck = checkFileSize(file.size, limits)
+      if (sizeCheck.exceeds) {
+        const mapped = mapApiError('upload_too_large', undefined, language)
+        setError(mapped.message)
+        return
+      }
+    }
+
+    // Check server key availability when no user key is set
+    if (limits && !limits.server_key_available) {
+      const hasKey = getApiKey('gemini') || getApiKey('openai')
+      if (!hasKey) {
+        const mapped = mapApiError('api_key_required', undefined, language)
+        setError(mapped.message)
+        return
+      }
+    }
+
     setBusy(true)
     setElapsed(0)
     setError(null)
@@ -137,7 +176,10 @@ export function Landing() {
       setStep('results')
       window.setTimeout(scrollToResults, 60)
     } catch (cause) {
-      setError(cause instanceof SearchApiError ? cause.message : t.searchFailed)
+      const err = cause instanceof SearchApiError ? cause : new SearchApiError(String(cause))
+      const parsed = parseErrorBody(err.message)
+      const mapped = mapApiError(parsed.code, parsed.detail, language)
+      setError(mapped.message)
     } finally {
       setBusy(false)
     }
