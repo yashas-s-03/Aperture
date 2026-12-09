@@ -1,20 +1,21 @@
-"""Docker image smoke test (stdlib only; runs on Windows/Linux/macOS).
+"""Container image smoke test (stdlib only; runs on Windows/Linux/macOS).
 
 Builds the API image, runs it with no keys on a free port
 (with ALLOWED_ORIGINS set to a test origin), waits for the container to
 report healthy (with a timeout), runs scripts/smoke_hosted.py against it,
-then asserts container-only facts via `docker exec` (not root, torch not
+then asserts container-only facts via `engine exec` (not root, torch not
 importable, ENABLE_CONSOLE_ROUTES=false).  Always removes the container
 (try/finally), prints a PASS/FAIL table, and exits non-zero on failure.
 
 Unit-test the pure parts (argument parsing, result table, exit code) with
-fakes.  If Docker is unavailable here, say it was not run.
+fakes.  If neither Docker nor Podman is available, say it was not run.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -25,16 +26,36 @@ def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kwargs)
 
 
-def build_image(tag: str = "aperture:smoke") -> tuple[bool, str]:
-    """Build the Docker image. Returns (ok, output)."""
-    result = run(["docker", "build", "-t", tag, "."])
+def detect_engine(preferred: str | None = None) -> str | None:
+    """Return the first available container engine, or None.
+
+    Order: preferred (if specified and available), then podman, then docker.
+    """
+    candidates = []
+    if preferred:
+        candidates.append(preferred)
+    candidates += ["podman", "docker"]
+    for engine in candidates:
+        if shutil.which(engine):
+            return engine
+    return None
+
+
+def engine_cmd(engine: str, *args: str) -> list[str]:
+    return [engine, *args]
+
+
+def build_image(engine: str, tag: str = "aperture:smoke") -> tuple[bool, str]:
+    """Build the container image. Returns (ok, output)."""
+    result = run(engine_cmd(engine, "build", "-t", tag, "."))
     return result.returncode == 0, result.stdout + result.stderr
 
 
-def run_container(tag: str = "aperture:smoke") -> tuple[bool, str, str | None]:
+def run_container(engine: str, tag: str = "aperture:smoke") -> tuple[bool, str, str | None]:
     """Run the image with no keys on a free port.
 
-    Returns (ok, container_id_or_none, output)."""
+    Returns (ok, container_id_or_none, output_or_port).
+    """
     # Find a free port
     import socket
 
@@ -47,18 +68,12 @@ def run_container(tag: str = "aperture:smoke") -> tuple[bool, str, str | None]:
     env["PORT"] = str(port)
 
     result = run(
-        [
-            "docker",
-            "run",
-            "-d",
-            "-p",
-            f"127.0.0.1:{port}:{port}",
-            "-e",
-            "ALLOWED_ORIGINS=http://127.0.0.1:9999",
-            "-e",
-            f"PORT={port}",
-            tag,
-        ]
+        engine_cmd(
+            engine, "run", "-d", "-p", f"127.0.0.1:{port}:{port}",
+            "-e", "ALLOWED_ORIGINS=http://127.0.0.1:9999",
+            "-e", f"PORT={port}", tag,
+        ),
+        env=env,
     )
     if result.returncode != 0:
         return False, None, result.stdout + result.stderr
@@ -67,13 +82,11 @@ def run_container(tag: str = "aperture:smoke") -> tuple[bool, str, str | None]:
     return True, cid, port
 
 
-def wait_for_health(cid: str, port: int, timeout: int = 30) -> bool:
+def wait_for_health(engine: str, cid: str, port: int, timeout: int = 30) -> bool:
     """Wait for the container healthcheck to become healthy."""
     start = time.time()
     while time.time() - start < timeout:
-        result = run(
-            ["docker", "inspect", "--format", "{{.State.Health.Status}}", cid]
-        )
+        result = run(engine_cmd(engine, "inspect", "--format", "{{.State.Health.Status}}", cid))
         if result.returncode == 0 and result.stdout.strip() == "healthy":
             return True
         time.sleep(1)
@@ -86,26 +99,26 @@ def run_smoke_hosted(base_url: str) -> tuple[bool, str]:
     return result.returncode == 0, result.stdout + result.stderr
 
 
-def assert_container_only(cid: str) -> list[tuple[str, bool, str]]:
-    """Assert container-only facts via docker exec."""
+def assert_container_only(engine: str, cid: str) -> list[tuple[str, bool, str]]:
+    """Assert container-only facts via `engine exec`."""
     checks: list[tuple[str, bool, str]] = []
 
     # Not root
-    result = run(["docker", "exec", cid, "id", "-u"])
+    result = run(engine_cmd(engine, "exec", cid, "id", "-u"))
     uid = result.stdout.strip()
     ok = uid != "0"
     checks.append(("not root", ok, f"uid={uid}"))
 
     # torch not importable
     result = run(
-        ["docker", "exec", cid, "python", "-c", "import torch; print('torch available')"]
+        engine_cmd(engine, "exec", cid, "python", "-c", "import torch; print('torch available')")
     )
     ok = result.returncode != 0
     checks.append(("torch not importable", ok, result.stdout.strip() + result.stderr.strip()))
 
     # ENABLE_CONSOLE_ROUTES=false
     result = run(
-        ["docker", "exec", cid, "sh", "-c", "echo $ENABLE_CONSOLE_ROUTES"]
+        engine_cmd(engine, "exec", cid, "sh", "-c", "echo $ENABLE_CONSOLE_ROUTES")
     )
     ok = result.stdout.strip() == "false"
     checks.append(("ENABLE_CONSOLE_ROUTES=false", ok, result.stdout.strip()))
@@ -113,10 +126,10 @@ def assert_container_only(cid: str) -> list[tuple[str, bool, str]]:
     return checks
 
 
-def cleanup(cid: str | None) -> None:
+def cleanup(engine: str, cid: str | None) -> None:
     """Always remove the container."""
     if cid:
-        run(["docker", "rm", "-f", cid])
+        run(engine_cmd(engine, "rm", "-f", cid))
 
 
 def print_table(rows: list[tuple[str, bool, str]]) -> None:
@@ -131,23 +144,34 @@ def print_table(rows: list[tuple[str, bool, str]]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Docker image smoke test")
+    parser = argparse.ArgumentParser(description="Container image smoke test")
     parser.add_argument(
-        "--tag", default="aperture:smoke", help="Docker image tag to test"
+        "--tag", default="aperture:smoke", help="Container image tag to test"
+    )
+    parser.add_argument(
+        "--engine", choices=["docker", "podman"], default=None,
+        help="Container engine to use (default: auto-detect podman, then docker)",
     )
     args = parser.parse_args()
+
+    engine = detect_engine(args.engine)
+    if engine is None:
+        print("No container engine (docker or podman) available; skipping container smoke test.")
+        return 0
+
+    print(f"Using container engine: {engine}")
 
     rows: list[tuple[str, bool, str]] = []
 
     # Build image
-    ok, output = build_image(args.tag)
+    ok, output = build_image(engine, args.tag)
     rows.append(("build image", ok, output.strip()[:80]))
     if not ok:
         print_table(rows)
         return 1
 
     # Run container
-    ok, cid, port = run_container(args.tag)
+    ok, cid, port = run_container(engine, args.tag)
     rows.append(("run container", ok, cid or output.strip()[:80]))
     if not ok:
         print_table(rows)
@@ -155,14 +179,14 @@ def main() -> int:
 
     try:
         # Wait for health
-        ok = wait_for_health(cid, port)  # type: ignore[arg-type]
+        ok = wait_for_health(engine, cid, port)  # type: ignore[arg-type]
         rows.append(("healthcheck", ok, "container became healthy"))
         if not ok:
             # Get logs for debugging
-            log_result = run(["docker", "logs", cid])
+            log_result = run(engine_cmd(engine, "logs", cid))
             rows.append(("healthcheck logs", False, log_result.stdout + log_result.stderr))
             print_table(rows)
-            cleanup(cid)
+            cleanup(engine, cid)
             return 1
 
         base_url = f"http://127.0.0.1:{port}"
@@ -172,11 +196,11 @@ def main() -> int:
         rows.append(("smoke_hosted checks", ok, output.strip()[-80:]))
         if not ok:
             print_table(rows)
-            cleanup(cid)
+            cleanup(engine, cid)
             return 1
 
         # Container-only assertions
-        container_checks = assert_container_only(cid)
+        container_checks = assert_container_only(engine, cid)
         all_ok = True
         for name, ok, detail in container_checks:
             rows.append((name, ok, detail))
@@ -186,7 +210,7 @@ def main() -> int:
         print_table(rows)
         return 0 if all_ok else 1
     finally:
-        cleanup(cid)
+        cleanup(engine, cid)
 
 
 if __name__ == "__main__":
