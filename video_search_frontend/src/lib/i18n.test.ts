@@ -139,6 +139,7 @@ const ENGLISH_EQUIVALENT_ALLOWLIST = new Set([
   'errorLocalModelsUnavailable',
   'errorUnknown',
   'developerPageLink',
+  'customModelsNote',
 ])
 
 describe('i18n language coverage', () => {

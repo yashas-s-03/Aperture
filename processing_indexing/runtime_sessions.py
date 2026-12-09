@@ -301,12 +301,6 @@ def parse_session_payload(payload: Any) -> tuple[str, dict[str, Any], dict[str, 
     return profile_id.strip(), configuration, credentials
 
 
-def redact_session_error(exc: Exception, session: RuntimeSession | None = None) -> str:
-    """Return a safe error string without any credential literal."""
-
-    values: tuple[str, ...] = () if session is None else tuple(session._credentials.values())
-    redacted = redact_secrets(str(exc), values)
-    return str(redacted).replace(REDACTED, REDACTED)
 
 
 def _mapping_payload(value: Any, name: str) -> dict[str, Any]:

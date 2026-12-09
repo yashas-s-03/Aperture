@@ -138,6 +138,7 @@ export interface Strings {
   errorLocalModelsUnavailable: string
   errorUnknown: string
   developerPageLink: string
+    customModelsNote: 'Saved locally, not used by search yet.',
 }
 
 const en: Strings = {
@@ -278,6 +279,7 @@ const en: Strings = {
   errorLocalModelsUnavailable: 'The local query model stack is not available on this deployment.',
   errorUnknown: 'An unexpected error occurred. Please try again.',
   developerPageLink: 'Go to Developer page',
+  customModelsNote: 'Saved locally, not used by search yet.',
 }
 
 const hi: Strings = {
@@ -383,6 +385,7 @@ const hi: Strings = {
   errorLocalModelsUnavailable: 'स्थानीय क्वेरी मॉडल स्टैक इस तैनाती पर उपलब्ध नहीं है।',
   errorUnknown: 'अप्रत्याशित त्रुटि हुई। पुनः प्रयास करें।',
   developerPageLink: 'डेवलपर पृष्ठ पर जाएँ',
+    customModelsNote: 'Saved locally, not used by search yet.',
 }
 const kn: Strings = {
   ...en,
@@ -437,6 +440,7 @@ const kn: Strings = {
   errorLocalModelsUnavailable: 'ಸ್ಥಳೀಯ ಕ್ವೆರಿ ಮಾಡೆಲ್ ಸ್ಟ್ಯಾಕ್ ಈ ಪ್ಲಾಟ್‌ಫಾರ್ಮ್‌ನಲ್ಲಿ ಲಭ್ಯವಿಲ್ಲ.',
   errorUnknown: 'ಅನಿರೀಕ್ಷಿತ ದೋಷ expenseivable sure ನನಗೆ.',
   developerPageLink: 'ಡೆವಲಪರ್ ಪುಟಕ್ಕೆ ಹೋಗಿ',
+    customModelsNote: 'Saved locally, not used by search yet.',
 }
 
 const bn: Strings = {
