@@ -138,7 +138,7 @@ export interface Strings {
   errorLocalModelsUnavailable: string
   errorUnknown: string
   developerPageLink: string
-    customModelsNote: 'Saved locally, not used by search yet.',
+  customModelsNote: string
 }
 
 const en: Strings = {
@@ -447,18 +447,21 @@ const bn: Strings = {
   ...en,
   productName: 'অ্যাপারচার',
   nativeName: 'বাংলা',
+  customModelsNote: 'স্থানে সংরক্ষিত, খোজায় এখনো ব্যবহৃত হয়নি।',
 }
 
 const ta: Strings = {
   ...en,
   productName: 'அபரچார்',
   nativeName: 'தமிழ்',
+  customModelsNote: 'உள்ளே சேமிக்கப்பட்டது, இன்னும் தேடலில் பயன்படுத்தப்படவில்லை.',
 }
 
 const te: Strings = {
   ...en,
   productName: 'అపర్చార్',
   nativeName: 'తెలుగు',
+  customModelsNote: 'స్థానికంగా సేవ్ చేయబడింది, ఇంకా శోధనలో ఉపయోగించబడలేదు.',
 }
 
 const strings: Record<string, Strings> = {
