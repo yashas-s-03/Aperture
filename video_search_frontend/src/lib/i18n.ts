@@ -457,42 +457,6 @@ const te: Strings = {
   nativeName: 'తెలుగు',
 }
 
-const mr: Strings = {
-  ...en,
-  productName: 'அபர்சார்',
-  nativeName: 'मराठी',
-}
-
-const gu: Strings = {
-  ...en,
-  productName: 'અપરચાર',
-  nativeName: 'ગુજરાતી',
-}
-
-const ml: Strings = {
-  ...en,
-  productName: 'അപര്‍ച്ചാര്‍',
-  nativeName: 'മലയാളം',
-}
-
-const pa: Strings = {
-  ...en,
-  productName: 'ਅਪਰਚਾਰ',
-  nativeName: 'ਪੰਜਾਬੀ',
-}
-
-const ur: Strings = {
-  ...en,
-  productName: 'اپرچار',
-  nativeName: 'اردو',
-}
-
-const sa: Strings = {
-  ...en,
-  productName: 'अपर्चारः',
-  nativeName: 'संस्कृतम्',
-}
-
 const strings: Record<string, Strings> = {
   en,
   hi,
@@ -500,13 +464,9 @@ const strings: Record<string, Strings> = {
   bn,
   ta,
   te,
-  mr,
-  gu,
-  ml,
-  pa,
-  ur,
-  sa,
 }
+
+export { en, hi, kn, bn, ta, te }
 
 export function stringsFor(language: string): Strings {
   return strings[language] || en
