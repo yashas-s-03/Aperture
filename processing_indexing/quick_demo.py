@@ -254,11 +254,6 @@ def language_clause(language: str) -> str:
     )
 
 
-        "so in summary. Do not invent a moment.\n"
-        "- summary is one sentence describing what you found overall."
-    )
-
-
 class ApiKeyRequiredError(HTTPException):
     """Raised when a request needs an API key but none is available."""
 
