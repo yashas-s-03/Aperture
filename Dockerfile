@@ -2,7 +2,7 @@
 #
 # ffmpeg and ffprobe are the reason this is a container rather than a
 # serverless function: every request cuts, transcodes, or samples video.
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
