@@ -96,8 +96,21 @@ rebuild. Invalid or non-positive values fall back to the default.
 | `MAX_RETAINED_JOBS` | `0` (off) | Maximum finished jobs kept in memory; oldest evicted first; `0` disables it. |
 | `ALLOW_SHARED_LIBRARY` | `false` | Allow a missing ``X-Library-Id`` to fall back to the shared default library. Off by default; every Drive request must carry a per-browser library id. |
 | `ENABLE_CONSOLE_ROUTES` | `true` | Register the console/dev routes (/api/processing/*, /api/index/*, /api/query/*, /api/test-assets). The Docker image sets this to ``false`` so the hosted image serves only the Vite app. |
-| `LOG_CLIENT_IP` | `false` | Log client IP in access logs. Off by default for privacy. |
-| `ENABLE_METRICS` | `false` | Expose in-memory request counters at ``GET /api/runtime/metrics``. |
+| `LOG_CLIENT_IP` | `false` | Log client IP and `xff_entries=<count>` in access logs. Off by default for privacy. |
+| `ENABLE_METRICS` | `false` | Expose in-memory request counters at ``GET /api/runtime/metrics``.
+
+### Proxy hop diagnostics
+
+When ``LOG_CLIENT_IP=true``, each access-log line includes ``client_ip=<ip>``.
+If the request also carries an ``X-Forwarded-For`` header, the line additionally
+includes ``xff_entries=<count>`` where ``<count>`` is the number of comma-separated
+entries in that header. This lets operators see how many proxies a request passed
+through, which is useful for diagnosing routing issues behind load balancers or
+edge proxies.
+
+``xff_entries`` is only logged when both ``LOG_CLIENT_IP=true`` and an
+``X-Forwarded-For`` header is present. It is not logged when ``LOG_CLIENT_IP``
+is ``false`` (the default).
 
 For a public Render deployment behind its proxy, a sensible starting point is:
 

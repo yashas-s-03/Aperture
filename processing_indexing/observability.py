@@ -135,6 +135,13 @@ class AccessLogMiddleware:
         client = scope.get("client")
         client_ip = str(client[0]) if client else ""
 
+        # Count X-Forwarded-For entries when client IP logging is on, so
+        # operators can see how many proxies a request passed through.
+        forwarded = ""
+        if self._log_client_ip:
+            headers = dict(scope.get("headers", []))
+            forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1").strip()
+
         status = 500
 
         async def send_with_status(message: dict[str, Any]) -> None:
@@ -159,6 +166,9 @@ class AccessLogMiddleware:
             ]
             if self._log_client_ip and client_ip:
                 parts.append(f"client_ip={client_ip}")
+            if self._log_client_ip and forwarded:
+                xff_entries = len([part for part in forwarded.split(",") if part.strip()])
+                parts.append(f"xff_entries={xff_entries}")
             rid = current_request_id()
             if rid:
                 parts.append(f"request_id={rid}")

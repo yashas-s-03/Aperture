@@ -1,11 +1,14 @@
 """Observability: request IDs, access logging, counters, readiness."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from processing_indexing import debug_api
 from processing_indexing.observability import (
+    AccessLogMiddleware,
     current_request_id,
     generate_request_id,
     health_ready,
@@ -110,3 +113,54 @@ def test_video_too_long_error_code():
     err = VideoTooLongError(120)
     assert err.code == "video_too_long"
     assert err.status_code == 413
+
+
+def test_access_log_includes_xff_entries(caplog):
+    """xff_entries is logged when LOG_CLIENT_IP is on and X-Forwarded-For is present."""
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    app.add_middleware(AccessLogMiddleware, log_client_ip=True)
+
+    client = TestClient(app)
+    with caplog.at_level(logging.INFO, logger="processing_indexing.observability"):
+        client.get("/test", headers={"x-forwarded-for": "203.0.113.10, 203.0.113.20, 203.0.113.30"})
+
+    assert any("xff_entries=3" in record.getMessage() for record in caplog.records)
+
+
+def test_access_log_omits_xff_entries_without_forwarded_for(caplog):
+    """No xff_entries when LOG_CLIENT_IP is on but no X-Forwarded-For header."""
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    app.add_middleware(AccessLogMiddleware, log_client_ip=True)
+
+    client = TestClient(app)
+    with caplog.at_level(logging.INFO, logger="processing_indexing.observability"):
+        client.get("/test")
+
+    assert not any("xff_entries" in record.getMessage() for record in caplog.records)
+
+
+def test_access_log_omits_xff_entries_when_log_client_ip_off(caplog):
+    """No xff_entries when LOG_CLIENT_IP is off even with X-Forwarded-For header."""
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    app.add_middleware(AccessLogMiddleware, log_client_ip=False)
+
+    client = TestClient(app)
+    with caplog.at_level(logging.INFO, logger="processing_indexing.observability"):
+        client.get("/test", headers={"x-forwarded-for": "203.0.113.10"})
+
+    assert not any("xff_entries" in record.getMessage() for record in caplog.records)
