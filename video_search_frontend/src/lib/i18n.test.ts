@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { en, hi, kn, bn, ta, te } from './i18n'
+import type { Strings } from './i18n'
 import { LANGUAGE_OPTIONS } from './languages'
 
-const LANGUAGES: Record<string, Record<string, string>> = {
+const LANGUAGES: Record<string, Strings> = {
   en,
   hi,
   kn,
@@ -144,17 +145,16 @@ const ENGLISH_EQUIVALENT_ALLOWLIST = new Set([
 
 describe('i18n language coverage', () => {
   it('every language has every Strings key', () => {
-    const enKeys = new Set(Object.keys(en))
-    for (const [lang, strings] of Object.entries(LANGUAGES)) {
-      const missing = [...enKeys].filter((k) => !(k in strings))
-      expect(missing).toEqual([], `Language ${lang} is missing keys: ${missing.join(', ')}`)
+    for (const [, strings] of Object.entries(LANGUAGES)) {
+      const missing = Object.keys(en).filter((k: string) => !(k in strings))
+      expect(missing).toEqual([])
     }
   })
 
   it('no language has empty string values', () => {
-    for (const [lang, strings] of Object.entries(LANGUAGES)) {
-      for (const [key, value] of Object.entries(strings)) {
-        expect(value).not.toBe('', `${lang}.${key} is empty`)
+    for (const [, strings] of Object.entries(LANGUAGES)) {
+      for (const [, value] of Object.entries(strings)) {
+        expect(value).not.toBe('')
       }
     }
   })
@@ -162,12 +162,10 @@ describe('i18n language coverage', () => {
   it('no language value equals English except allowlisted keys', () => {
     for (const [lang, strings] of Object.entries(LANGUAGES)) {
       if (lang === 'en') continue
-      for (const [key, value] of Object.entries(strings)) {
+      for (const key of Object.keys(strings) as (keyof Strings)[]) {
+        const value = strings[key]
         if (en[key] === value) {
-          expect(ENGLISH_EQUIVALENT_ALLOWLIST.has(key)).toBe(
-            true,
-            `${lang}.${key} equals English value "${value}" but is not in the allowlist`
-          )
+          expect(ENGLISH_EQUIVALENT_ALLOWLIST.has(key)).toBe(true)
         }
       }
     }

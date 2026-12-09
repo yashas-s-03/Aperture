@@ -57,34 +57,63 @@ export interface SearchResponse {
 
 export class SearchApiError extends Error {}
 
-// `language` is not a field on query_retrieval's SearchRequest, the backend
-// has no per-language query handling yet, so it is intentionally not sent.
-export async function runSearch(query: string, signal?: AbortSignal): Promise<SearchResponse> {
-  let res: Response
-  try {
-    res = await fetch(`${API_BASE_URL}/api/query/search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        query,
-        top_k: 6,
-      }),
-    })
-  } catch (err) {
-    if (signal?.aborted) throw err
-    throw new SearchApiError('Could not reach the search API. Is the backend running on ' + API_BASE_URL + '?')
+/** Shared request helper used by all API calls. Handles JSON/form bodies,
+ * parses error responses into a stable {code, detail} shape, and throws
+ * SearchApiError on non-ok responses. */
+async function request(
+  path: string,
+  options: {
+    method?: string
+    body?: BodyInit | Record<string, unknown>
+    headers?: Record<string, string>
+    signal?: AbortSignal
+  } = {}
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...options.headers,
   }
+  let body: BodyInit | undefined
+  if (options.body) {
+    if (options.body instanceof FormData) {
+      body = options.body
+      delete headers['Content-Type'] // let browser set multipart boundary
+    } else {
+      body = JSON.stringify(options.body)
+    }
+  }
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body,
+    signal: options.signal,
+  })
+
   if (!res.ok) {
     let detail = res.statusText
     try {
-      const body = await res.json()
-      detail = body?.detail ? JSON.stringify(body.detail) : detail
+      const parsed = await res.json()
+      if (typeof parsed?.detail === 'string') detail = parsed.detail
     } catch {
       // response body was not JSON; fall back to statusText
     }
-    throw new SearchApiError(`Search request failed (${res.status}): ${detail}`)
+    throw new SearchApiError(detail)
   }
+  return res
+}
+
+// `language` is not a field on query_retrieval's SearchRequest, the backend
+// has no per-language query handling yet, so it is intentionally not sent.
+export async function runSearch(query: string, signal?: AbortSignal): Promise<SearchResponse> {
+  const res = await request(`/api/query/search`, {
+    method: 'POST',
+    body: JSON.stringify({
+      query,
+      top_k: 6,
+    }),
+    signal,
+  })
   return res.json() as Promise<SearchResponse>
 }
 
@@ -151,26 +180,7 @@ export async function runQuickSearch(
     body.append('reference', input.reference, input.reference.name || 'reference.mp4')
   }
 
-  let res: Response
-  try {
-    res = await fetch(`${API_BASE_URL}/api/quick/search`, { method: 'POST', body, signal })
-  } catch (err) {
-    if (signal?.aborted) throw err
-    throw new SearchApiError(
-      'Could not reach the search API. Is the backend running on ' + API_BASE_URL + '?',
-    )
-  }
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      const parsed = await res.json()
-      if (typeof parsed?.detail === 'string') detail = parsed.detail
-      else if (parsed?.detail) detail = JSON.stringify(parsed.detail)
-    } catch {
-      // response body was not JSON; fall back to statusText
-    }
-    throw new SearchApiError(detail)
-  }
+  const res = await request(`/api/quick/search`, { method: 'POST', body, signal })
   return res.json() as Promise<QuickSearchResponse>
 }
 
@@ -187,27 +197,15 @@ export async function runVoiceQuery(
   signal?: AbortSignal,
 ): Promise<VoiceQueryResponse> {
   const body = new FormData()
-  const extension = audio.type.includes('ogg') ? 'ogg' : audio.type.includes('mp4') ? 'mp4' : 'webm'
+  const extension = audio.type.includes('ogg')
+    ? 'ogg'
+    : audio.type.includes('mp4')
+      ? 'mp4'
+      : 'webm'
   body.append('audio', audio, `speech.${extension}`)
   body.append('model', getModel())
 
-  let res: Response
-  try {
-    res = await fetch(`${API_BASE_URL}/api/quick/voice-query`, { method: 'POST', body, signal })
-  } catch (err) {
-    if (signal?.aborted) throw err
-    throw new SearchApiError('Could not reach the search API.')
-  }
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      const parsed = await res.json()
-      if (typeof parsed?.detail === 'string') detail = parsed.detail
-    } catch {
-      // response body was not JSON; fall back to statusText
-    }
-    throw new SearchApiError(detail)
-  }
+  const res = await request(`/api/quick/voice-query`, { method: 'POST', body, signal })
   return res.json() as Promise<VoiceQueryResponse>
 }
 
@@ -306,21 +304,11 @@ export async function listDriveVideos(folder: string): Promise<DriveListing> {
   const key = getConnectorField('drive')
   if (key) body.append('api_key', key)
 
-  const res = await fetch(`${API_BASE_URL}/api/quick/drive/list`, {
+  const res = await request(`/api/quick/drive/list`, {
     method: 'POST',
     headers: { 'X-Library-Id': getLibraryId() },
     body,
   })
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      const parsed = await res.json()
-      if (typeof parsed?.detail === 'string') detail = parsed.detail
-    } catch {
-      // response body was not JSON; fall back to statusText
-    }
-    throw new SearchApiError(detail)
-  }
   return res.json() as Promise<DriveListing>
 }
 
@@ -350,28 +338,12 @@ export async function indexDriveFolder(
   const model = getIndexModel()
   body.append('model', model)
 
-  let res: Response
-  try {
-    res = await fetch(`${API_BASE_URL}/api/quick/library/index-drive`, {
-      method: 'POST',
-      headers: { 'X-Library-Id': getLibraryId() },
-      body,
-      signal,
-    })
-  } catch (err) {
-    if (signal?.aborted) throw err
-    throw new SearchApiError('Could not reach the indexing API on ' + API_BASE_URL + '.')
-  }
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      const parsed = await res.json()
-      if (typeof parsed?.detail === 'string') detail = parsed.detail
-    } catch {
-      // response body was not JSON; fall back to statusText
-    }
-    throw new SearchApiError(detail)
-  }
+  const res = await request(`/api/quick/library/index-drive`, {
+    method: 'POST',
+    headers: { 'X-Library-Id': getLibraryId() },
+    body,
+    signal,
+  })
   return res.json() as Promise<DriveIndexResponse>
 }
 
@@ -401,11 +373,10 @@ export async function searchLibrary(query: string): Promise<{
   body.append('query', query)
   const key = getConnectorField('drive')
   if (key) body.append('api_key', key)
-  const res = await fetch(`${API_BASE_URL}/api/quick/library/search`, {
+  const res = await request(`/api/quick/library/search`, {
     method: 'POST',
     headers: { 'X-Library-Id': getLibraryId() },
     body,
   })
-  if (!res.ok) throw new SearchApiError(await res.text())
   return res.json()
 }
