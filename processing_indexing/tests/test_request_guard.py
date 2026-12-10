@@ -265,3 +265,10 @@ def test_every_route_is_classified():
     # Key exempt routes stay exempt.
     for route in expected_exempt:
         assert classified.get(route) == "exempt", route
+
+    # Probe, observability and limits routes are explicitly covered: the
+    # readiness probe must never be throttled, while the cheap runtime reads
+    # stay light.
+    assert classified.get(("GET", "/health/ready")) == "exempt"
+    assert classified.get(("GET", "/api/runtime/metrics")) == "light"
+    assert classified.get(("GET", "/api/runtime/limits")) == "light"

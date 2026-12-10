@@ -260,17 +260,19 @@ def main() -> int:
     ok, detail = check_header_value(preflight, "access-control-allow-origin", args.origin)
     check("CORS preflight allows --origin", ok, detail)
 
-    # Random origin should not be echoed
+    # Random origin should not be echoed: a missing header or an explicit
+    # non-matching value both pass.  Echoing the random origin is the failure.
     random_origin = "http://evil.example.com"
     r2 = http_request(
         "OPTIONS",
         f"{args.base_url}/api/quick/search",
         {"Origin": random_origin, "Access-Control-Request-Method": "POST"},
     )
-    ok2, detail2 = check_header_value(r2, "access-control-allow-origin", args.origin)
-    # Should NOT echo the random origin
-    ok2 = ok2 and args.origin not in str(r2[1].get("access-control-allow-origin", ""))
-    check("CORS does not echo random origin", ok2, f"origin={args.origin} not in response")
+    allow_origin = {k.lower(): v for k, v in r2[1].items()}.get(
+        "access-control-allow-origin"
+    )
+    ok2 = allow_origin != random_origin
+    check("CORS does not echo random origin", ok2, f"allow-origin={allow_origin!r}")
 
     # 10. GET /api/quick/library/videos without X-Library-Id -> 400 library_id_required
     r = http_request("GET", f"{args.base_url}/api/quick/library/videos")

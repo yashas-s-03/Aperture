@@ -8,7 +8,7 @@ import { StageSequence } from '../components/StageSequence'
 import { QueryComposer, EMPTY_ATTACHMENTS, type Attachments } from '../components/QueryComposer'
 import { runQuickSearch, searchLibrary, SearchApiError, type QuickSearchResponse, clipUrl } from '../lib/api'
 import { getApiLimits, checkFileSize, type ApiLimits } from '../lib/apiLimits'
-import { mapApiError, parseErrorBody } from '../lib/errorMapper'
+import { mapApiError } from '../lib/errorMapper'
 import type { Recording } from '../components/VoiceRecorder'
 import { LANGUAGE_OPTIONS } from '../lib/languages'
 import { stringsFor, RTL_LANGUAGES } from '../lib/i18n'
@@ -123,9 +123,11 @@ export function Landing() {
         window.setTimeout(scrollToResults, 60)
       } catch (cause) {
         const err = cause instanceof SearchApiError ? cause : new SearchApiError(String(cause))
-        const parsed = parseErrorBody(err.message)
-        const mapped = mapApiError(parsed.code, parsed.detail, language)
+        const mapped = mapApiError(err.code, err.message, language)
         setLibraryError(mapped.message)
+        // Keep the results card mounted so the error is visible; the message
+        // guard above stops the "nothing indexed" body rendering alongside it.
+        setLibraryResults([])
       } finally {
         setBusy(false)
       }
@@ -177,8 +179,7 @@ export function Landing() {
       window.setTimeout(scrollToResults, 60)
     } catch (cause) {
       const err = cause instanceof SearchApiError ? cause : new SearchApiError(String(cause))
-      const parsed = parseErrorBody(err.message)
-      const mapped = mapApiError(parsed.code, parsed.detail, language)
+      const mapped = mapApiError(err.code, err.message, language)
       setError(mapped.message)
     } finally {
       setBusy(false)

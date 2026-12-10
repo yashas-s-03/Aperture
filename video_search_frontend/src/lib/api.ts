@@ -55,7 +55,15 @@ export interface SearchResponse {
   diagnostics: Record<string, unknown>
 }
 
-export class SearchApiError extends Error {}
+export class SearchApiError extends Error {
+  /** Stable backend error code, when the response carried one. */
+  code?: string
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.code = code
+  }
+}
 
 /** Shared request helper used by all API calls. Handles JSON/form bodies,
  * parses error responses into a stable {code, detail} shape, and throws
@@ -92,13 +100,15 @@ async function request(
 
   if (!res.ok) {
     let detail = res.statusText
+    let code: string | undefined
     try {
       const parsed = await res.json()
       if (typeof parsed?.detail === 'string') detail = parsed.detail
+      if (typeof parsed?.code === 'string') code = parsed.code
     } catch {
       // response body was not JSON; fall back to statusText
     }
-    throw new SearchApiError(detail)
+    throw new SearchApiError(detail, code)
   }
   return res
 }
@@ -266,14 +276,16 @@ export async function runIndex(video: File, signal?: AbortSignal): Promise<Index
   }
   if (!res.ok) {
     let detail = res.statusText
+    let code: string | undefined
     try {
       const parsed = await res.json()
       if (typeof parsed?.detail === 'string') detail = parsed.detail
       else if (parsed?.detail) detail = JSON.stringify(parsed.detail)
+      if (typeof parsed?.code === 'string') code = parsed.code
     } catch {
       // response body was not JSON; fall back to statusText
     }
-    throw new SearchApiError(detail)
+    throw new SearchApiError(detail, code)
   }
   return res.json() as Promise<IndexResponse>
 }

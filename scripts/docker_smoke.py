@@ -29,12 +29,16 @@ def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
 def detect_engine(preferred: str | None = None) -> str | None:
     """Return the first available container engine, or None.
 
-    Order: preferred (if specified and available), then podman, then docker.
+    Order: the requested engine, then the other one.  The CLI default is
+    ``docker`` so the documented workflow keeps working; Podman-only hosts
+    can pass ``--engine podman`` or fall back automatically.
     """
-    candidates = []
+    candidates: list[str] = []
     if preferred:
         candidates.append(preferred)
-    candidates += ["podman", "docker"]
+        candidates += [name for name in ("docker", "podman") if name != preferred]
+    else:
+        candidates = ["docker", "podman"]
     for engine in candidates:
         if shutil.which(engine):
             return engine
@@ -149,8 +153,8 @@ def main() -> int:
         "--tag", default="aperture:smoke", help="Container image tag to test"
     )
     parser.add_argument(
-        "--engine", choices=["docker", "podman"], default=None,
-        help="Container engine to use (default: auto-detect podman, then docker)",
+        "--engine", choices=["docker", "podman"], default="docker",
+        help="Container engine to use (default: docker, falls back when absent)",
     )
     args = parser.parse_args()
 
@@ -171,11 +175,12 @@ def main() -> int:
         return 1
 
     # Run container
-    ok, cid, port = run_container(engine, args.tag)
-    rows.append(("run container", ok, cid or output.strip()[:80]))
+    ok, cid, extra = run_container(engine, args.tag)
+    rows.append(("run container", ok, cid or str(extra).strip()[:80]))
     if not ok:
         print_table(rows)
         return 1
+    port = int(extra)
 
     try:
         # Wait for health
@@ -186,7 +191,6 @@ def main() -> int:
             log_result = run(engine_cmd(engine, "logs", cid))
             rows.append(("healthcheck logs", False, log_result.stdout + log_result.stderr))
             print_table(rows)
-            cleanup(engine, cid)
             return 1
 
         base_url = f"http://127.0.0.1:{port}"
@@ -196,7 +200,6 @@ def main() -> int:
         rows.append(("smoke_hosted checks", ok, output.strip()[-80:]))
         if not ok:
             print_table(rows)
-            cleanup(engine, cid)
             return 1
 
         # Container-only assertions

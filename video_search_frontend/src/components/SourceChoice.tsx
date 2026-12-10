@@ -154,12 +154,15 @@ export function SourceChoice({
       )}
 
       {source === 'library' && (
-        <div className="mt-3 rounded-xl border border-white/10 bg-ink-800/40 px-4 py-5 text-center">
-          <p className="text-sm text-paper-100">{t.nothingIndexed}</p>
-          <p className="mt-1 text-xs text-paper-300/50">
-{t.nothingIndexedBody}
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={busy || !query}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-glow px-4 py-2.5 text-sm font-medium text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <Search size={15} />
+          {busy ? t.searching : t.findTheMoment}
+        </button>
       )}
     </div>
   )
