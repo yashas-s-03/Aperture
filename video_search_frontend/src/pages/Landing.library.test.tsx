@@ -55,7 +55,10 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // Landing schedules a 60 ms scroll after results; let it fire inside the
+  // jsdom environment instead of after teardown, where `document` is gone.
+  await new Promise((resolve) => setTimeout(resolve, 90))
   cleanup()
   vi.unstubAllGlobals()
 })

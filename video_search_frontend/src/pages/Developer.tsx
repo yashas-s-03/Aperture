@@ -141,7 +141,7 @@ function KeyField({ provider, label }: { provider: string; label: string }) {
   )
 }
 
-function CustomModels() {
+function CustomModels({ note }: { note: string }) {
   const [models, save] = useCustomModels()
   const [draft, setDraft] = useState<CustomModel>({ id: '', label: '', endpoint: '', apiKey: '' })
 
@@ -153,6 +153,9 @@ function CustomModels() {
 
   return (
     <div>
+      <p className="mb-3 rounded-lg border border-amber-300/15 bg-amber-300/5 px-3 py-2 text-xs text-amber-100/80">
+        {note}
+      </p>
       {models.length > 0 && (
         <div className="mb-4 space-y-2">
           {models.map((model, index) => (
@@ -372,7 +375,7 @@ export function Developer() {
             title="Custom models"
             hint="Bring your own model. Anything speaking the OpenAI chat format can be registered without a code change."
           >
-            <CustomModels />
+            <CustomModels note={t.customModelsNote} />
           </Panel>
 
           <Panel

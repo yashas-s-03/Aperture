@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .config import Settings
+from .gemini_transcription import GEMINI_FLASH_LITE_MODEL
 from .models import VLMDescription
 from .preflight import model_statuses
 from .probe import probe_video, stable_video_id
@@ -694,7 +695,7 @@ class JobManager:
 
         models = dict(runtime.get("models") or {})
         embedding_model = str(models.get("media_embedding") or "gemini-embedding-2")
-        generation_model = str(models.get("transcription") or "gemini-3.5-flash-lite")
+        generation_model = str(models.get("transcription") or GEMINI_FLASH_LITE_MODEL)
         contract = api_contract_from_runtime_profile(profile)
 
         def qdrant_progress(done: int, total: int) -> None:

@@ -172,6 +172,59 @@ def _strings(item: dict[str, Any], key: str) -> list[str]:
 
 
 
+def _build_windows(
+    payload: dict[str, Any], request_id: str, duration: float | None
+) -> list[dict[str, Any]]:
+    """Normalise, validate and sort the model's raw window list.
+
+    Shared by the single-file helper and the ``/index`` route so both entry
+    points apply the same clamping and placeholder-vector rules.
+    """
+
+    raw_windows = payload.get("windows")
+    windows: list[dict[str, Any]] = []
+    if isinstance(raw_windows, list):
+        for position, item in enumerate(raw_windows):
+            if not isinstance(item, dict):
+                continue
+            try:
+                start = float(item.get("start_seconds"))
+                end = float(item.get("end_seconds"))
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(start) and math.isfinite(end)) or not (end > start >= 0):
+                continue
+            if duration is not None:
+                if start >= duration:
+                    continue
+                end = min(end, duration)
+
+            caption = str(item.get("caption") or "").strip()
+            transcript = str(item.get("transcript") or "").strip()
+            window_id = f"{request_id[:8]}_w{position:03d}"
+            windows.append(
+                {
+                    "window_id": window_id,
+                    "start": round(start, 2),
+                    "end": round(end, 2),
+                    "caption": caption,
+                    "transcript": transcript,
+                    "audio_events": _strings(item, "audio_events"),
+                    "objects": _strings(item, "objects"),
+                    "actions": _strings(item, "actions"),
+                    "search_terms": _strings_long(item, "search_terms"),
+                    "vectors": {
+                        "visual": _placeholder_vector(window_id + caption, 512),
+                        "audio_event": _placeholder_vector(window_id + "audio", 512),
+                        "speech_text": _placeholder_vector(window_id + transcript, 1024),
+                        "vlm_text": _placeholder_vector(window_id + "vlm", 1024),
+                    },
+                }
+            )
+    windows.sort(key=lambda entry: entry["start"])
+    return windows
+
+
 def index_video_file(
     *,
     source: Path,
@@ -216,47 +269,7 @@ def index_video_file(
         provider, frames_sampled = "gemini", 0
 
     request_id = uuid.uuid4().hex
-    raw_windows = payload.get("windows")
-    windows: list[dict[str, Any]] = []
-    if isinstance(raw_windows, list):
-        for position, item in enumerate(raw_windows):
-            if not isinstance(item, dict):
-                continue
-            try:
-                start = float(item.get("start_seconds"))
-                end = float(item.get("end_seconds"))
-            except (TypeError, ValueError):
-                continue
-            if not (math.isfinite(start) and math.isfinite(end)) or not (end > start >= 0):
-                continue
-            if duration is not None:
-                if start >= duration:
-                    continue
-                end = min(end, duration)
-
-            caption = str(item.get("caption") or "").strip()
-            transcript = str(item.get("transcript") or "").strip()
-            window_id = f"{request_id[:8]}_w{position:03d}"
-            windows.append(
-                {
-                    "window_id": window_id,
-                    "start": round(start, 2),
-                    "end": round(end, 2),
-                    "caption": caption,
-                    "transcript": transcript,
-                    "audio_events": _strings(item, "audio_events"),
-                    "objects": _strings(item, "objects"),
-                    "actions": _strings(item, "actions"),
-                    "search_terms": _strings_long(item, "search_terms"),
-                    "vectors": {
-                        "visual": _placeholder_vector(window_id + caption, 512),
-                        "audio_event": _placeholder_vector(window_id + "audio", 512),
-                        "speech_text": _placeholder_vector(window_id + transcript, 1024),
-                        "vlm_text": _placeholder_vector(window_id + "vlm", 1024),
-                    },
-                }
-            )
-    windows.sort(key=lambda entry: entry["start"])
+    windows = _build_windows(payload, request_id, duration)
 
     return {
         "request_id": request_id,
@@ -352,51 +365,7 @@ def quick_index(
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 
-    raw_windows = payload.get("windows")
-    windows: list[dict[str, Any]] = []
-    if isinstance(raw_windows, list):
-        for position, item in enumerate(raw_windows):
-            if not isinstance(item, dict):
-                continue
-            try:
-                start = float(item.get("start_seconds"))
-                end = float(item.get("end_seconds"))
-            except (TypeError, ValueError):
-                continue
-            if not (math.isfinite(start) and math.isfinite(end)):
-                continue
-            if not (end > start >= 0):
-                continue
-            if duration is not None:
-                if start >= duration:
-                    continue
-                end = min(end, duration)
-
-            caption = str(item.get("caption") or "").strip()
-            transcript = str(item.get("transcript") or "").strip()
-            window_id = f"{request_id[:8]}_w{position:03d}"
-
-            windows.append(
-                {
-                    "window_id": window_id,
-                    "start": round(start, 2),
-                    "end": round(end, 2),
-                    "caption": caption,
-                    "transcript": transcript,
-                    "audio_events": _strings(item, "audio_events"),
-                    "objects": _strings(item, "objects"),
-                    "actions": _strings(item, "actions"),
-                    "search_terms": _strings_long(item, "search_terms"),
-                    "vectors": {
-                        "visual": _placeholder_vector(window_id + caption, 512),
-                        "audio_event": _placeholder_vector(window_id + "audio", 512),
-                        "speech_text": _placeholder_vector(window_id + transcript, 1024),
-                        "vlm_text": _placeholder_vector(window_id + "vlm", 1024),
-                    },
-                }
-            )
-
-    windows.sort(key=lambda entry: entry["start"])
+    windows = _build_windows(payload, request_id, duration)
 
     return {
         "request_id": request_id,
