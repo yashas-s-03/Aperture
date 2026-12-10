@@ -89,6 +89,7 @@ rebuild. Invalid or non-positive values fall back to the default.
 | `RATE_LIMIT_PER_MINUTE` | `30` | Per-client budget for media-heavy routes. Excess gets `429` with `Retry-After: 60`. |
 | `MAX_CONCURRENT_HEAVY_REQUESTS` | `2` | In-flight media-heavy requests before new ones get `503`. Tune to the instance's RAM. |
 | `TRUST_PROXY_HEADERS` | `false` | Honour `X-Forwarded-For` for client identity. Set to `true` behind Render/Fly/Cloudflare or every visitor appears to be the proxy. |
+| `TRUSTED_PROXY_HOPS` | `1` | How many rightmost `X-Forwarded-For` entries to skip when taking the client address. Raise it when the logged client id is a proxy address. |
 | `RUNTIME_SESSION_CAP` | `200` | Maximum live in-memory runtime sessions; the oldest is evicted first. |
 | `API_INDEX_CONCURRENCY` | `1` | Concurrent indexing jobs. Keep at `1` on a small instance. |
 | `LOG_LEVEL` | `INFO` | Root log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
@@ -110,7 +111,22 @@ edge proxies.
 
 ``xff_entries`` is only logged when both ``LOG_CLIENT_IP=true`` and an
 ``X-Forwarded-For`` header is present. It is not logged when ``LOG_CLIENT_IP``
-is ``false`` (the default).
+is ``false`` (the default). Only the count is logged; the addresses never are.
+
+#### Finding TRUSTED_PROXY_HOPS
+
+`TRUSTED_PROXY_HOPS=1` is a guess for Render's proxy chain. Confirm it instead
+of trusting the default:
+
+1. Set `LOG_CLIENT_IP=true` temporarily and redeploy.
+2. Open the site from a phone on mobile data and from a laptop on a different
+   network, and trigger one search from each.
+3. Compare the `client_ip=` values in the access log. Two different public
+   addresses mean the hop count is right.
+4. If the two values match, or both look like proxy/infrastructure addresses,
+   raise `TRUSTED_PROXY_HOPS` by one (for example `2`) and repeat step 3.
+5. Set `LOG_CLIENT_IP=false` again once the values are distinct. Leaving it on
+   stores visitor addresses in logs, which is avoidable personal data.
 
 For a public Render deployment behind its proxy, a sensible starting point is:
 

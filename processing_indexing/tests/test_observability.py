@@ -164,3 +164,24 @@ def test_access_log_omits_xff_entries_when_log_client_ip_off(caplog):
         client.get("/test", headers={"x-forwarded-for": "203.0.113.10"})
 
     assert not any("xff_entries" in record.getMessage() for record in caplog.records)
+
+
+def test_access_log_counts_forwarded_hops_without_logging_addresses(caplog):
+    """The hop count is diagnostic; the addresses themselves never reach a log."""
+    app = FastAPI()
+
+    @app.get("/test")
+    def test_route():
+        return {"ok": True}
+
+    app.add_middleware(AccessLogMiddleware, log_client_ip=True)
+
+    client = TestClient(app)
+    addresses = ["203.0.113.10", "198.51.100.20", "192.0.2.30"]
+    with caplog.at_level(logging.INFO, logger="processing_indexing.observability"):
+        client.get("/test", headers={"x-forwarded-for": ", ".join(addresses)})
+
+    lines = [record.getMessage() for record in caplog.records]
+    line = next(message for message in lines if "xff_entries=" in message)
+    assert "xff_entries=3" in line
+    assert all(address not in line for address in addresses)
