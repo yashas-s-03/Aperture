@@ -33,10 +33,6 @@ class WindowPayload(BaseModel):
     caption_available: bool = True
 
 
-    score: float
-    payload: WindowPayload
-
-
 class ModalityEvidence(BaseModel):
     """One modality's contribution to a candidate's fused RRF score."""
 
