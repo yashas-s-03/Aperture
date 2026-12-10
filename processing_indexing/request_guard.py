@@ -221,6 +221,21 @@ def client_identifier(scope: dict[str, Any]) -> str:
     return "unknown"
 
 
+_MIDDLEWARE_INSTANCES: list["RequestGuardMiddleware"] = []
+
+
+def reset_rate_limit_state() -> None:
+    """Clear limiter and gate state for every built middleware instance.
+
+    The service builds one long-lived app, so without this hook a fast test
+    run can spend the shared per-client budget and make unrelated tests fail
+    with 429.  Tests call it between cases; production never does.
+    """
+
+    for middleware in _MIDDLEWARE_INSTANCES:
+        middleware.reset()
+
+
 class RequestGuardMiddleware:
     """ASGI middleware applying the rate limit and concurrency cap."""
 
@@ -234,6 +249,13 @@ class RequestGuardMiddleware:
         self.app = app
         self._route_classes = tuple(route_classes)
         self._exclude_suffixes = tuple(exclude_suffixes)
+        self._limiter = RateLimiter()
+        self._gate = HeavyRequestGate()
+        _MIDDLEWARE_INSTANCES.append(self)
+
+    def reset(self) -> None:
+        """Drop recorded hits and in-flight counts."""
+
         self._limiter = RateLimiter()
         self._gate = HeavyRequestGate()
 
