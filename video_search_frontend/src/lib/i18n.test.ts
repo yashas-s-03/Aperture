@@ -12,136 +12,10 @@ const LANGUAGES: Record<string, Strings> = {
   te,
 }
 
-// Keys that are allowed to be identical to the English value (brand names,
-// technical terms, or not yet translated in all languages).
-const ENGLISH_EQUIVALENT_ALLOWLIST = new Set([
-  'productName',
-  'navQuery',
-  'nativeName',
-  'heroTitle',
-  'heroEmphasis',
-  'heroSubtitle',
-  'placeholder',
-  'searchAria',
-  'runSearch',
-  'askByVoice',
-  'stopRecording',
-  'discardRecording',
-  'lookingFor',
-  'spokenRequest',
-  'change',
-  'whereToLook',
-  'uploadFootage',
-  'searchLibrary',
-  'footage',
-  'fileHint',
-  'dropHint',
-  'findTheMoment',
-  'searching',
-  'nothingIndexed',
-  'nothingIndexedBody',
-  'watchingFootage',
-  'moments',
-  'momentsEmptyPrompt',
-  'noMatches',
-  'noMatchesBody',
-  'resultsFor',
-  'searchedFor',
-  'viewMoments',
-  'newSearch',
-  'startOver',
-  'navHowItWorks',
-  'navUpload',
-  'navDesign',
-  'navTests',
-  'navDeveloper',
-  'matchSuffix',
-  'searchFailed',
-  'stageUploading',
-  'stageDecoding',
-  'stageUnderstanding',
-  'stageScanning',
-  'stageMatching',
-  'stageLocalising',
-  'stageClipping',
-  'buildIndexTitle',
-  'buildIndexEmphasis',
-  'buildIndexSubtitle',
-  'uploadLongForm',
-  'connectSource',
-  'connectSourceHint',
-  'notBuilt',
-  'startIndexing',
-  'indexingNow',
-  'windowsIndexed',
-  'driveHint',
-  'driveWarning',
-  'videosFound',
-  'transcriptLabel',
-  'objectsLabel',
-  'actionsLabel',
-  'audioEventsLabel',
-  'vectorsLabel',
-  'placeholderVectors',
-  'connectDatabase',
-  'howTitle',
-  'howEmphasis',
-  'howSubtitle',
-  'testsTitle',
-  'testsSubtitle',
-  'placeholderBanner',
-  'placeholderBannerBody',
-  'challengeLabel',
-  'handledLabel',
-  'queryLabel',
-  'tryItOut',
-  'runningLabel',
-  'walkthroughDone',
-  'developerTitle',
-  'developerSubtitle',
-  'deploymentProfile',
-  'deploymentProfileHint',
-  'vectorStore',
-  'vectorStoreHint',
-  'queryModelLabel',
-  'queryModelHint',
-  'indexModelLabel',
-  'indexModelHint',
-  'apiKeysLabel',
-  'apiKeysHint',
-  'activeLabel',
-  'stageModels',
-  'namedVectors',
-  'onboardWelcomeTitle',
-  'onboardWelcomeBody',
-  'onboardLanguageTitle',
-  'onboardLanguageBody',
-  'onboardProfileTitle',
-  'onboardProfileBody',
-  'onboardApiHint',
-  'onboardLocalHint',
-  'onboardModelTitle',
-  'onboardModelBody',
-  'onboardKeyTitle',
-  'onboardKeyBody',
-  'onboardKeyPlaceholder',
-  'onboardKeyNote',
-  'onboardSkip',
-  'onboardNext',
-  'onboardFinish',
-  'rerunSetup',
-  'errorApiKeyRequired',
-  'errorUploadTooLarge',
-  'errorVideoTooLong',
-  'errorRateLimited',
-  'errorServerBusy',
-  'errorServerBudgetExhausted',
-  'errorLibraryIdRequired',
-  'errorLocalModelsUnavailable',
-  'errorUnknown',
-  'developerPageLink',
-  'customModelsNote',
-])
+// Keys that may legitimately stay in English (brand names, product nouns).
+// Keep this tiny: a long list would make the "no English duplicates" check
+// meaningless.
+const ENGLISH_EQUIVALENT_ALLOWLIST = new Set(['productName'])
 
 describe('i18n language coverage', () => {
   it('every language has every Strings key', () => {
@@ -167,6 +41,25 @@ describe('i18n language coverage', () => {
         if (en[key] === value) {
           expect(ENGLISH_EQUIVALENT_ALLOWLIST.has(key)).toBe(true)
         }
+      }
+    }
+  })
+
+  it('keeps the English-equivalent allowlist deliberately small', () => {
+    expect(ENGLISH_EQUIVALENT_ALLOWLIST.size).toBeLessThan(10)
+  })
+
+  it('localizes the provider error messages in every language', () => {
+    const keys: (keyof Strings)[] = [
+      'errorProviderAuthFailed',
+      'errorProviderQuotaExceeded',
+      'errorProviderUnavailable',
+      'errorProviderError',
+    ]
+    for (const [lang, strings] of Object.entries(LANGUAGES)) {
+      if (lang === 'en') continue
+      for (const key of keys) {
+        expect(strings[key]).not.toBe(en[key])
       }
     }
   })
