@@ -248,7 +248,11 @@ def test_rapid_sequential_queries_no_crash(client):
         assert isinstance(body["results"], list)
 
 
-def test_concurrent_requests_no_crash_no_cross_contamination(client):
+def test_concurrent_requests_no_crash_no_cross_contamination(client, monkeypatch):
+    # The production guard admits 2 heavy requests by default, so five parallel
+    # searches would correctly receive 503.  This test is about cross-request
+    # contamination, not admission control, so raise the cap for its duration.
+    monkeypatch.setenv("MAX_CONCURRENT_HEAVY_REQUESTS", "8")
     queries = ["red car", "dog barking", "someone says hello", "a celebration", "man shouting"]
 
     # Run each query once, sequentially, to get its expected result signature.
