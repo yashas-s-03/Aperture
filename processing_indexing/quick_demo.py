@@ -36,6 +36,7 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
+from .provider_errors import ProviderError, log_provider_failure
 from .server_key_budget import (
     check_server_key_request,
     charge_server_key_minutes,
@@ -519,8 +520,8 @@ def quick_voice_query(
                 operation_name="voice_query",
             )
         except GeminiRuntimeError as exc:
-            logger.warning("voice query failed")
-            raise HTTPException(status_code=502, detail="Voice query failed") from exc
+            log_provider_failure(logger, "voice query", exc)
+            raise ProviderError(exc) from exc
 
         return {
             "query": str(payload.get("query") or "").strip(),
@@ -688,8 +689,8 @@ def quick_search(
                 )
             except OpenAIRuntimeError as exc:
                 shutil.rmtree(workspace, ignore_errors=True)
-                logger.warning("OpenAI moment generation failed")
-                raise HTTPException(status_code=502, detail="Indexing failed") from exc
+                log_provider_failure(logger, "OpenAI moment generation", exc)
+                raise ProviderError(exc) from exc
             diagnostics_payload["frames_sampled"] = frames_sampled
             diagnostics_payload["provider"] = "openai"
             moments = _coerce_moments(payload, duration)
@@ -704,6 +705,7 @@ def quick_search(
                 )
 
             runtime = GoogleGenAIRuntime(api_key=resolved_key)
+            chunk_errors: list[BaseException] = []
 
             def scan(chunk: Chunk) -> list[dict[str, Any]] | None:
                 chunk_prompt = (
@@ -731,6 +733,7 @@ def quick_search(
                     # One bad chunk should not lose the rest of the video, but it
                     # must be counted: the summary cannot claim full coverage.
                     logger.warning("chunk at %.1fs failed: %s", chunk.offset_seconds, exc)
+                    chunk_errors.append(exc)
                     return None
                 found = _coerce_moments(chunk_payload, chunk.duration_seconds)
                 # Offsets are exact arithmetic, not the model's estimate.
@@ -745,8 +748,11 @@ def quick_search(
             failed_chunks = sum(1 for group in per_chunk if group is None)
             if failed_chunks == len(chunks):
                 shutil.rmtree(workspace, ignore_errors=True)
-                raise HTTPException(
-                    status_code=502,
+                first_error = chunk_errors[0] if chunk_errors else GeminiRuntimeError(
+                    "chunk scan failed"
+                )
+                raise ProviderError(
+                    first_error,
                     detail=(
                         "The provider could not scan any part of this video. "
                         "Try again, or use a shorter video."
@@ -817,8 +823,8 @@ def quick_search(
                 )
             except GeminiRuntimeError as exc:
                 shutil.rmtree(workspace, ignore_errors=True)
-                logger.warning("quick search failed")
-                raise HTTPException(status_code=502, detail="Search failed") from exc
+                log_provider_failure(logger, "quick search", exc)
+                raise ProviderError(exc) from exc
             diagnostics_payload = diagnostics.as_dict()
             diagnostics_payload["provider"] = "gemini"
             moments = _coerce_moments(payload, duration)

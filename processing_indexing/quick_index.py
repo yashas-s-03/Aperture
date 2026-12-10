@@ -28,6 +28,7 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
+from .provider_errors import ProviderError, log_provider_failure
 from .search_prompt import SHARED_EDGE_CASES
 from .quick_demo import (
     DEFAULT_MODEL,
@@ -195,8 +196,8 @@ def index_video_file(
                 response_schema=_INDEX_SCHEMA,
             )
         except OpenAIRuntimeError as exc:
-            logger.warning("OpenAI indexing failed")
-            raise HTTPException(status_code=502, detail="Indexing failed") from exc
+            log_provider_failure(logger, "OpenAI indexing", exc)
+            raise ProviderError(exc) from exc
         provider, frames_sampled = "openai", len(frames)
     else:
         runtime = GoogleGenAIRuntime(api_key=api_key)
@@ -210,8 +211,8 @@ def index_video_file(
                 operation_name="quick_index",
             )
         except GeminiRuntimeError as exc:
-            logger.warning("quick index failed")
-            raise HTTPException(status_code=502, detail="Indexing failed") from exc
+            log_provider_failure(logger, "quick index", exc)
+            raise ProviderError(exc) from exc
         provider, frames_sampled = "gemini", 0
 
     request_id = uuid.uuid4().hex
@@ -330,8 +331,8 @@ def quick_index(
                     response_schema=_INDEX_SCHEMA,
                 )
             except OpenAIRuntimeError as exc:
-                logger.warning("OpenAI indexing failed")
-                raise HTTPException(status_code=502, detail="Indexing failed") from exc
+                log_provider_failure(logger, "OpenAI indexing", exc)
+                raise ProviderError(exc) from exc
         else:
             frames_sampled = 0
             provider = "gemini"
@@ -346,8 +347,8 @@ def quick_index(
                     operation_name="quick_index",
                 )
             except GeminiRuntimeError as exc:
-                logger.warning("quick index failed")
-                raise HTTPException(status_code=502, detail="Indexing failed") from exc
+                log_provider_failure(logger, "quick index", exc)
+                raise ProviderError(exc) from exc
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 

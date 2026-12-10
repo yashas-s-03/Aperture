@@ -41,6 +41,17 @@ export class ApiErrorMapper implements ErrorMapper {
         return { message: this.strings.errorLibraryIdRequired }
       case 'local_models_unavailable':
         return { message: this.strings.errorLocalModelsUnavailable }
+      case 'provider_auth_failed':
+        return {
+          message: this.strings.errorProviderAuthFailed,
+          linkToDeveloper: true,
+        }
+      case 'provider_quota_exceeded':
+        return { message: this.strings.errorProviderQuotaExceeded }
+      case 'provider_unavailable':
+        return { message: this.strings.errorProviderUnavailable }
+      case 'provider_error':
+        return { message: this.strings.errorProviderError }
       default:
         return { message: detail ?? this.strings.errorUnknown }
     }

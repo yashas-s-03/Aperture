@@ -338,8 +338,20 @@ def index_drive_folder(
                 indexed.append(
                     {"id": item["id"], "name": item["name"], "windows": len(windows)}
                 )
-            except HTTPException:
-                failures.append({"name": item["name"], "error": "Drive request failed"})
+            except HTTPException as exc:
+                code = getattr(exc, "code", None)
+                if isinstance(code, str) and code.startswith("provider_"):
+                    failures.append(
+                        {
+                            "name": item["name"],
+                            "error": str(exc.detail),
+                            "code": code,
+                        }
+                    )
+                else:
+                    failures.append(
+                        {"name": item["name"], "error": "Drive request failed"}
+                    )
             except Exception:  # noqa: BLE001 - one bad video must not stop the run
                 logger.warning("indexing %s failed", item["name"])
                 failures.append({"name": item["name"], "error": "Drive request failed"})

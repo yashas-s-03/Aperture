@@ -82,3 +82,40 @@ describe('ApiErrorMapper', () => {
     expect(result.message).toContain('API key')
   })
 })
+
+describe('provider error codes', () => {
+  const languages = ['en', 'hi', 'kn', 'bn', 'ta', 'te']
+
+  it('maps provider_auth_failed to a message that links to the Developer page', () => {
+    const result = mapApiError('provider_auth_failed', undefined, 'en')
+    expect(result.message).toContain('API key')
+    expect(result.linkToDeveloper).toBe(true)
+  })
+
+  it('maps the quota, unavailable and generic provider codes without a developer link', () => {
+    for (const [code, fragment] of [
+      ['provider_quota_exceeded', 'quota'],
+      ['provider_unavailable', 'reached'],
+      ['provider_error', 'unexpected'],
+    ] as const) {
+      const result = mapApiError(code, undefined, 'en')
+      expect(result.message.toLowerCase()).toContain(fragment)
+      expect(result.linkToDeveloper).toBeUndefined()
+    }
+  })
+
+  it('has a localized message for every provider code in all six languages', () => {
+    for (const language of languages) {
+      for (const code of [
+        'provider_auth_failed',
+        'provider_quota_exceeded',
+        'provider_unavailable',
+        'provider_error',
+      ]) {
+        const result = mapApiError(code, undefined, language)
+        expect(result.message.length).toBeGreaterThan(10)
+        expect(result.message).not.toBe('An unexpected error occurred. Please try again.')
+      }
+    }
+  })
+})
