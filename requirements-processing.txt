@@ -21,4 +21,5 @@ pillow>=10,<12
 librosa>=0.10,<1
 numpy>=1.26,<3
 pytest>=8,<9
+pytest-cov>=5,<7
 ruff>=0.6,<1
