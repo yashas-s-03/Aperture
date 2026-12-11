@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { mapApiError, parseErrorBody, ApiErrorMapper } from './errorMapper'
+import { stringsFor } from './i18n'
 
 describe('mapApiError', () => {
   it('maps api_key_required to localized message with developer link', () => {
@@ -71,15 +72,25 @@ describe('parseErrorBody', () => {
 
 describe('ApiErrorMapper', () => {
   it('returns localized messages for different languages', () => {
-    const mapper = new ApiErrorMapper('hindi')
+    const mapper = new ApiErrorMapper('hi')
     const result = mapper.map('api_key_required', undefined)
-    expect(result.message).toContain('API')
+    expect(result.message).toBe(stringsFor('hi').errorApiKeyRequired)
   })
 
   it('falls back to English for unknown language', () => {
     const mapper = new ApiErrorMapper('unknown_lang')
     const result = mapper.map('api_key_required', undefined)
     expect(result.message).toContain('API key')
+  })
+})
+
+describe('language switching', () => {
+  it('maps in the newly selected language, not the first one used', () => {
+    const english = mapApiError('api_key_required', undefined, 'en')
+    const hindi = mapApiError('api_key_required', undefined, 'hi')
+
+    expect(hindi.message).toBe(stringsFor('hi').errorApiKeyRequired)
+    expect(hindi.message).not.toBe(english.message)
   })
 })
 
@@ -105,16 +116,23 @@ describe('provider error codes', () => {
   })
 
   it('has a localized message for every provider code in all six languages', () => {
+    const englishAuth = stringsFor('en').errorProviderAuthFailed
+    const keyByCode = {
+      provider_auth_failed: 'errorProviderAuthFailed',
+      provider_quota_exceeded: 'errorProviderQuotaExceeded',
+      provider_unavailable: 'errorProviderUnavailable',
+      provider_error: 'errorProviderError',
+    } as const
+
     for (const language of languages) {
-      for (const code of [
-        'provider_auth_failed',
-        'provider_quota_exceeded',
-        'provider_unavailable',
-        'provider_error',
-      ]) {
+      const expected = stringsFor(language)
+      if (language !== 'en') {
+        expect(expected.errorProviderAuthFailed).not.toBe(englishAuth)
+      }
+      for (const [code, key] of Object.entries(keyByCode)) {
         const result = mapApiError(code, undefined, language)
-        expect(result.message.length).toBeGreaterThan(10)
-        expect(result.message).not.toBe('An unexpected error occurred. Please try again.')
+        expect(result.message).toBe(expected[key])
+        expect(result.message.trim().length).toBeGreaterThan(10)
       }
     }
   })

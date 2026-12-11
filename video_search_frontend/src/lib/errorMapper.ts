@@ -58,12 +58,14 @@ export class ApiErrorMapper implements ErrorMapper {
   }
 }
 
-/** Singleton mapper instance, initialized on first use. */
+/** Singleton mapper instance, rebuilt when the selected language changes. */
 let mapperInstance: ApiErrorMapper | null = null
+let mapperLanguage: string | null = null
 
 export function getErrorMapper(language: string): ApiErrorMapper {
-  if (!mapperInstance || mapperInstance.constructor.name !== 'ApiErrorMapper') {
+  if (!mapperInstance || mapperLanguage !== language) {
     mapperInstance = new ApiErrorMapper(language)
+    mapperLanguage = language
   }
   return mapperInstance
 }
