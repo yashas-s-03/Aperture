@@ -85,10 +85,10 @@ def _index(client: TestClient, model: str = "gemini-3.1-flash-lite"):
 
 
 GEMINI_CASES = [
-    (GeminiAuthenticationError("provider said no"), PROVIDER_AUTH_FAILED),
-    (GeminiQuotaError("provider said slow down"), PROVIDER_QUOTA_EXCEEDED),
-    (GeminiTransportError("provider said timeout"), PROVIDER_UNAVAILABLE),
-    (GeminiRuntimeError("provider said something odd"), PROVIDER_ERROR),
+    (GeminiAuthenticationError("provider said no"), "provider_auth_failed"),
+    (GeminiQuotaError("provider said slow down"), "provider_quota_exceeded"),
+    (GeminiTransportError("provider said timeout"), "provider_unavailable"),
+    (GeminiRuntimeError("provider said something odd"), "provider_error"),
 ]
 
 
@@ -127,11 +127,11 @@ def test_quick_index_maps_gemini_failures_to_stable_codes(
 
 
 OPENAI_CASES = [
-    (OpenAIRuntimeError("bad key", status=401), PROVIDER_AUTH_FAILED),
-    (OpenAIRuntimeError("quota", status=429), PROVIDER_QUOTA_EXCEEDED),
-    (OpenAIRuntimeError("server", status=503), PROVIDER_UNAVAILABLE),
-    (OpenAIRuntimeError("could not reach", unavailable=True), PROVIDER_UNAVAILABLE),
-    (OpenAIRuntimeError("odd payload"), PROVIDER_ERROR),
+    (OpenAIRuntimeError("bad key", status=401), "provider_auth_failed"),
+    (OpenAIRuntimeError("quota", status=429), "provider_quota_exceeded"),
+    (OpenAIRuntimeError("server", status=503), "provider_unavailable"),
+    (OpenAIRuntimeError("could not reach", unavailable=True), "provider_unavailable"),
+    (OpenAIRuntimeError("odd payload"), "provider_error"),
 ]
 
 
