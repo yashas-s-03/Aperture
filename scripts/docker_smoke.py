@@ -19,7 +19,11 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from typing import Any
+
+# One origin for both the container's allowlist and the CORS preflight check.
+TEST_ORIGIN = "http://127.0.0.1:9999"
 
 
 def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
@@ -68,13 +72,13 @@ def run_container(engine: str, tag: str = "aperture:smoke") -> tuple[bool, str, 
         port = s.getsockname()[1]
 
     env = dict(os.environ)
-    env["ALLOWED_ORIGINS"] = "http://127.0.0.1:9999"
+    env["ALLOWED_ORIGINS"] = TEST_ORIGIN
     env["PORT"] = str(port)
 
     result = run(
         engine_cmd(
             engine, "run", "-d", "-p", f"127.0.0.1:{port}:{port}",
-            "-e", "ALLOWED_ORIGINS=http://127.0.0.1:9999",
+            "-e", f"ALLOWED_ORIGINS={TEST_ORIGIN}",
             "-e", f"PORT={port}", tag,
         ),
         env=env,
@@ -86,20 +90,37 @@ def run_container(engine: str, tag: str = "aperture:smoke") -> tuple[bool, str, 
     return True, cid, port
 
 
-def wait_for_health(engine: str, cid: str, port: int, timeout: int = 30) -> bool:
-    """Wait for the container healthcheck to become healthy."""
+def wait_for_health(engine: str, cid: str, port: int, timeout: int = 90) -> bool:
+    """Wait for the container to answer its published readiness endpoint.
+
+    Poll ``http://127.0.0.1:<port>/health/ready`` instead of reading
+    ``.State.Health.Status``: Podman does not populate that field for images
+    built with ``--format docker``, and an HTTP 200 is the fact that actually
+    matters (the app is serving and Qdrant, if configured, is reachable).
+    """
+    url = f"http://127.0.0.1:{port}/health/ready"
     start = time.time()
     while time.time() - start < timeout:
-        result = run(engine_cmd(engine, "inspect", "--format", "{{.State.Health.Status}}", cid))
-        if result.returncode == 0 and result.stdout.strip() == "healthy":
-            return True
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                if response.status == 200:
+                    return True
+        except OSError:
+            pass
         time.sleep(1)
     return False
 
 
 def run_smoke_hosted(base_url: str) -> tuple[bool, str]:
     """Run scripts/smoke_hosted.py against the running container."""
-    result = run(["python", "scripts/smoke_hosted.py", "--base-url", base_url])
+    result = run(
+        [
+            "python",
+            "scripts/smoke_hosted.py",
+            "--base-url", base_url,
+            "--origin", TEST_ORIGIN,
+        ]
+    )
     return result.returncode == 0, result.stdout + result.stderr
 
 

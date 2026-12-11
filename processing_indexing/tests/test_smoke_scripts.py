@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -268,6 +269,41 @@ def _fake_run(monkeypatch, module, *, returncode: int = 0, stdout: str = ""):
 
     monkeypatch.setattr(module, "run", fake)
     return calls
+
+
+def test_wait_for_health_polls_the_published_port(docker_smoke):
+    """Docker's ``.State.Health`` is absent on Podman; poll HTTP instead."""
+    with _Server() as server:
+        port = server.server.server_address[1]
+        assert docker_smoke.wait_for_health("podman", "unused", port, timeout=5)
+
+
+def test_wait_for_health_times_out_when_nothing_listens(docker_smoke):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    assert not docker_smoke.wait_for_health("podman", "unused", port, timeout=1)
+
+
+def test_run_smoke_hosted_uses_the_container_origin(docker_smoke, monkeypatch):
+    """The CORS preflight must use the origin the container was started with."""
+    calls = _fake_run(monkeypatch, docker_smoke)
+    ok, _ = docker_smoke.run_smoke_hosted("http://127.0.0.1:1234")
+    assert ok
+    command = calls[-1]
+    assert "--origin" in command
+    assert command[command.index("--origin") + 1] == docker_smoke.TEST_ORIGIN
+
+
+def test_container_and_smoke_share_one_origin(docker_smoke, monkeypatch):
+    monkeypatch.setattr(docker_smoke, "TEST_ORIGIN", "http://shared.example")
+    calls = _fake_run(monkeypatch, docker_smoke, stdout="cid123")
+    ok, _, _ = docker_smoke.run_container("podman", "tag")
+    assert ok
+    assert f"ALLOWED_ORIGINS={docker_smoke.TEST_ORIGIN}" in calls[-1]
+    docker_smoke.run_smoke_hosted("http://127.0.0.1:1234")
+    command = calls[-1]
+    assert command[command.index("--origin") + 1] == docker_smoke.TEST_ORIGIN
 
 
 def test_detect_engine_prefers_the_requested_engine(docker_smoke, monkeypatch):
