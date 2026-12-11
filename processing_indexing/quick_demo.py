@@ -563,8 +563,6 @@ def quick_search(
     # Resolve the model first: it decides which provider's key is needed.
     resolved_model = (model or "").strip() or DEFAULT_MODEL
     resolved_key = resolve_api_key(api_key, resolved_model)
-    resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = resolve_api_key(api_key, resolved_model)
 
     request_id = uuid.uuid4().hex
     workspace = CLIP_ROOT / request_id

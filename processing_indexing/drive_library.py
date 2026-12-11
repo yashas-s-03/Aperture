@@ -259,6 +259,7 @@ def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]
 def index_drive_folder(
     folder: str = Form(...),
     api_key: str | None = Form(None),
+    model_api_key: str | None = Form(None),
     model: str | None = Form(None),
     max_videos: int = Form(10),
     library_id: str | None = Header(None, alias="X-Library-Id"),
@@ -269,7 +270,7 @@ def index_drive_folder(
     folder_id = parse_folder_id(folder)
     drive_key = drive_api_key(api_key)
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    model_key = resolve_api_key(None, resolved_model)
+    model_key = resolve_api_key(model_api_key, resolved_model)
 
     listing = list_drive_videos(folder=folder_id, api_key=drive_key, max_videos=max_videos)
     files = listing["files"]
@@ -290,7 +291,7 @@ def index_drive_folder(
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)
                 duration = probe_duration(local)
-                if not api_key and allow_server_api_key():
+                if not model_api_key and allow_server_api_key():
                     charge_server_key_minutes(
                         duration / 60.0, server_key_daily_video_minutes()
                     )

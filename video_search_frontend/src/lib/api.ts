@@ -349,6 +349,10 @@ export async function indexDriveFolder(
   if (driveKey) body.append('api_key', driveKey)
   const model = getIndexModel()
   body.append('model', model)
+  // Drive key and model key are different providers; the backend must not
+  // fall back to the server's model key when the user configured their own.
+  const modelKey = keyForModel(model, INDEX_MODELS)
+  if (modelKey) body.append('model_api_key', modelKey)
 
   const res = await request(`/api/quick/library/index-drive`, {
     method: 'POST',

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   searchLibrary,
   listDriveVideos,
+  indexDriveFolder,
   API_BASE_URL,
 } from './api'
 
@@ -13,6 +14,9 @@ global.fetch = mockFetch
 vi.mock('./settings', () => ({
   getLibraryId: vi.fn(() => 'test-library-id-123'),
   getConnectorField: vi.fn(() => 'test-drive-key'),
+  getIndexModel: vi.fn(() => 'gemini-3.1-flash-lite'),
+  keyForModel: vi.fn(() => 'user-model-key'),
+  INDEX_MODELS: [],
 }))
 
 describe('searchLibrary', () => {
@@ -75,6 +79,35 @@ describe('listDriveVideos', () => {
     expect(init.headers).toMatchObject({
       'X-Library-Id': 'test-library-id-123',
     })
+  })
+})
+
+describe('indexDriveFolder', () => {
+  beforeEach(() => {
+    mockFetch.mockReset()
+  })
+
+  it('sends the user model key next to the Drive key', async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          folder_id: 'f1',
+          indexed: [],
+          failed: [],
+          total_windows: 0,
+          total_videos: 0,
+          model: 'gemini-3.1-flash-lite',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+
+    await indexDriveFolder('folder123', 5)
+
+    const [_url, init] = mockFetch.mock.calls[0]
+    const formData = init.body as FormData
+    expect(formData.get('api_key')).toBe('test-drive-key')
+    expect(formData.get('model_api_key')).toBe('user-model-key')
   })
 })
 
