@@ -82,13 +82,28 @@ describe('Landing library mode', () => {
   })
 
   it('renders the empty-library message only when the result list is empty', async () => {
-    mocks.searchLibrary.mockResolvedValue({ results: [] })
+    mocks.searchLibrary.mockResolvedValue({ results: [], searched_windows: 0, matched_windows: 0 })
 
     render(<Landing />)
     ask('red car')
     chooseLibraryAndSearch()
 
     expect(await screen.findByText('Nothing indexed yet')).toBeTruthy()
+  })
+
+  it('renders no-matches, not nothing-indexed, when a populated library matches nothing', async () => {
+    mocks.searchLibrary.mockResolvedValue({
+      results: [],
+      searched_windows: 42,
+      matched_windows: 0,
+    })
+
+    render(<Landing />)
+    ask('gibberish that matches nothing')
+    chooseLibraryAndSearch()
+
+    expect(await screen.findByText('No matching moments')).toBeTruthy()
+    expect(screen.queryByText('Nothing indexed yet')).toBeNull()
   })
 
   it('renders a matching moment and plays its media_url', async () => {

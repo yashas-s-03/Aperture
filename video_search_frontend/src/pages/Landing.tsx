@@ -41,6 +41,9 @@ export function Landing() {
   const [response, setResponse] = useState<QuickSearchResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [libraryResults, setLibraryResults] = useState<LibrarySearchResult[] | null>(null)
+  // 0 means the library itself is empty; >0 means it has windows but none
+  // matched this query.  The API distinguishes them, so the UI must too.
+  const [librarySearchedWindows, setLibrarySearchedWindows] = useState<number | null>(null)
   const [libraryError, setLibraryError] = useState<string | null>(null)
 
   const [limits, setLimits] = useState<ApiLimits | null>(null)
@@ -115,10 +118,12 @@ export function Landing() {
       setLibraryError(null)
       setResponse(null)
       setLibraryResults(null)
+      setLibrarySearchedWindows(null)
 
       try {
         const result = await searchLibrary(askedQuery)
         setLibraryResults(result.results)
+        setLibrarySearchedWindows(result.searched_windows)
         setStep('results')
         window.setTimeout(scrollToResults, 60)
       } catch (cause) {
@@ -198,6 +203,8 @@ export function Landing() {
     setFile(null)
     setResponse(null)
     setError(null)
+    setLibraryResults(null)
+    setLibrarySearchedWindows(null)
   }
 
   const requestLabel =
@@ -334,10 +341,16 @@ export function Landing() {
                     {libraryError && (
                       <p className="mt-3 text-left text-sm text-red-300/90">{libraryError}</p>
                     )}
-                    {!libraryError && libraryResults.length === 0 && (
+                    {!libraryError && libraryResults.length === 0 && librarySearchedWindows === 0 && (
                       <div className="mt-3 rounded-xl border border-white/10 bg-ink-800/40 px-4 py-8 text-center">
                         <p className="text-sm text-paper-100">{t.nothingIndexed}</p>
                         <p className="mt-1 text-xs text-paper-300/50">{t.nothingIndexedBody}</p>
+                      </div>
+                    )}
+                    {!libraryError && libraryResults.length === 0 && (librarySearchedWindows ?? 0) > 0 && (
+                      <div className="mt-3 rounded-xl border border-white/10 bg-ink-800/40 px-4 py-8 text-center">
+                        <p className="text-sm text-paper-100">{t.noMatches}</p>
+                        <p className="mt-1 text-xs text-paper-300/50">{t.noMatchesBody}</p>
                       </div>
                     )}
                     {libraryResults.length > 0 && (
