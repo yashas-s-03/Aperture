@@ -3,6 +3,7 @@ import {
   searchLibrary,
   listDriveVideos,
   indexDriveFolder,
+  runSearch,
   API_BASE_URL,
 } from './api'
 
@@ -108,6 +109,27 @@ describe('indexDriveFolder', () => {
     const formData = init.body as FormData
     expect(formData.get('api_key')).toBe('test-drive-key')
     expect(formData.get('model_api_key')).toBe('user-model-key')
+  })
+})
+
+describe('runSearch', () => {
+  beforeEach(() => {
+    mockFetch.mockReset()
+  })
+
+  it('sends the body as one JSON object, not an encoded string', async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    )
+
+    await runSearch('red car')
+
+    const [_url, init] = mockFetch.mock.calls[0]
+    expect(init.headers).toMatchObject({ 'Content-Type': 'application/json' })
+    expect(JSON.parse(init.body as string)).toEqual({ query: 'red car', top_k: 6 })
   })
 })
 

@@ -118,10 +118,7 @@ async function request(
 export async function runSearch(query: string, signal?: AbortSignal): Promise<SearchResponse> {
   const res = await request(`/api/query/search`, {
     method: 'POST',
-    body: JSON.stringify({
-      query,
-      top_k: 6,
-    }),
+    body: { query, top_k: 6 },
     signal,
   })
   return res.json() as Promise<SearchResponse>
