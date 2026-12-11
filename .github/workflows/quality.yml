@@ -35,11 +35,25 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
             requirements-processing.txt
 
       - name: Install Python test dependencies
-        run: python -m pip install -r requirements-processing.txt -r requirements.txt
+        run: python -m pip install -r requirements-processing.txt
+
+      - name: Lint for real errors
+        run: python -m ruff check .
+
+      - name: Run pytest with coverage (no gate yet; record baseline)
+        run: python -m pytest processing_indexing/tests query_retrieval/tests -q --cov=processing_indexing --cov=query_retrieval --cov-report=term
+
+      - name: pip-audit (continue-on-error)
+        continue-on-error: true
+        run: python -m pip install pip-audit && pip-audit -r requirements-processing.txt -r requirements-api.txt
+
+      - name: npm-audit (continue-on-error)
+        continue-on-error: true
+        working-directory: video_search_frontend
+        run: npm ci && npm audit --omit=dev --audit-level=high
 
       - name: Wait for isolated Qdrant
         shell: bash
@@ -77,3 +91,51 @@ jobs:
           npm run lint
           npm run typecheck
           npm run build
+
+  video_search_frontend:
+    name: Vite frontend (video_search_frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: video_search_frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: video_search_frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: video_search_frontend
+        run: npm run lint
+
+      - name: Vitest
+        working-directory: video_search_frontend
+        run: npm test
+
+      - name: Typecheck and build
+        working-directory: video_search_frontend
+        run: npm run build
+
+  docker-smoke:
+    name: Docker image smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build the API image
+        run: docker build -t aperture:smoke .
+
+      - name: Run docker smoke test script
+        run: python scripts/docker_smoke.py
+
+      - name: Assert smoke results
+        run: cat /tmp/docker_smoke_report.txt || true

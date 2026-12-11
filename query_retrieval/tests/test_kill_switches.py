@@ -4,9 +4,6 @@ being entirely unset must result in zero network call attempts. These are
 explicit, runnable regression tests - not just claims - see README's
 "Kill switch reference" table for the human-readable summary.
 """
-import json
-
-import pytest
 from fastapi.testclient import TestClient
 
 from query_retrieval import api, config, decomposition, encoders, verification

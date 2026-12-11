@@ -99,21 +99,24 @@ def split_into_chunks(source: Path, duration: float, workspace: Path) -> list[Ch
     chunks_dir.mkdir(parents=True, exist_ok=True)
 
     step = CHUNK_SECONDS - CHUNK_OVERLAP_SECONDS
+    chunk_length = CHUNK_SECONDS
     starts: list[float] = []
     position = 0.0
     while position < duration and len(starts) < MAX_CHUNKS:
         starts.append(position)
         position += step
 
-    # A very long file would exceed MAX_CHUNKS; widen the step so the whole
-    # video is still covered rather than silently truncating it.
+    # A very long file would exceed MAX_CHUNKS; widen both the step and the
+    # chunk itself so the whole video is still covered rather than silently
+    # leaving gaps between fixed-width chunks.
     if position < duration and starts:
         step = duration / MAX_CHUNKS
         starts = [index * step for index in range(MAX_CHUNKS)]
+        chunk_length = step + CHUNK_OVERLAP_SECONDS
 
     planned: list[tuple[float, float, Path]] = []
     for index, start in enumerate(starts):
-        length = min(CHUNK_SECONDS, duration - start)
+        length = min(chunk_length, duration - start)
         if length <= 1.0:
             continue
         planned.append((start, length, chunks_dir / f"chunk_{index:03d}.mp4"))

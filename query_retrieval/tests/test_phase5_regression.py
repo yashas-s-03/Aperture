@@ -14,7 +14,7 @@ from qdrant_client.models import PointStruct
 from query_retrieval import api, config, encoders
 from query_retrieval.merge_windows import merge_windows
 from query_retrieval.models import FusedHit, WindowPayload
-from query_retrieval.qdrant_client import connect_qdrant, create_collection
+from query_retrieval.qdrant_access import connect_qdrant, create_collection
 
 logger = logging.getLogger(__name__)
 

@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { Landing } from './pages/Landing'
-import { Preprocess } from './pages/Preprocess'
-import { HowItWorks } from './pages/HowItWorks'
-import { Tests } from './pages/Tests'
-import { Developer } from './pages/Developer'
-import { Design } from './pages/Design'
 import { Onboarding } from './components/Onboarding'
 import { usePathname } from './lib/router'
 import { hasOnboarded } from './lib/settings'
+
+const Preprocess = lazy(() => import('./pages/Preprocess').then((mod) => ({ default: mod.Preprocess })))
+const HowItWorks = lazy(() => import('./pages/HowItWorks').then((mod) => ({ default: mod.HowItWorks })))
+const Tests = lazy(() => import('./pages/Tests').then((mod) => ({ default: mod.Tests })))
+const Developer = lazy(() => import('./pages/Developer').then((mod) => ({ default: mod.Developer })))
+const Design = lazy(() => import('./pages/Design').then((mod) => ({ default: mod.Design })))
 
 function App() {
   const pathname = usePathname()
@@ -25,7 +26,7 @@ function App() {
 
   return (
     <>
-      {page}
+      <Suspense fallback={null}>{page}</Suspense>
       {showOnboarding && <Onboarding onDone={() => setShowOnboarding(false)} />}
     </>
   )

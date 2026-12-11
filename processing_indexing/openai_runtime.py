@@ -42,7 +42,23 @@ FRAME_WIDTH = 512
 
 
 class OpenAIRuntimeError(RuntimeError):
-    """Provider failure that is safe to show in diagnostics."""
+    """Provider failure that is safe to show in diagnostics.
+
+    ``status`` carries the HTTP status from OpenAI when there was one and
+    ``unavailable`` marks transport/timeout failures, so callers can map the
+    error to a stable code without parsing the message.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        unavailable: bool = False,
+    ):
+        super().__init__(message)
+        self.status = status
+        self.unavailable = unavailable
 
 
 def is_openai_model(model: str) -> bool:
@@ -193,9 +209,13 @@ def generate_moments(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
         # The key is in the request header, not the body, so this is safe to show.
-        raise OpenAIRuntimeError(f"OpenAI request failed ({exc.code}): {detail}") from exc
+        raise OpenAIRuntimeError(
+            f"OpenAI request failed ({exc.code}): {detail}", status=exc.code
+        ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise OpenAIRuntimeError(f"Could not reach OpenAI: {exc}") from exc
+        raise OpenAIRuntimeError(
+            f"Could not reach OpenAI: {exc}", unavailable=True
+        ) from exc
 
     try:
         text = payload["choices"][0]["message"]["content"]

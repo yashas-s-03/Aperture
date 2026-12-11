@@ -17,7 +17,6 @@ from types import MappingProxyType
 from typing import Any
 
 from .runtime_profiles import (
-    REDACTED,
     RuntimeProfile,
     RuntimeProfileError,
     ValidatedRuntimeSetup,
@@ -25,6 +24,7 @@ from .runtime_profiles import (
     redact_secrets,
     validate_runtime_setup,
 )
+from .runtime_limits import runtime_session_cap
 
 
 class RuntimeSessionError(RuntimeError):
@@ -108,12 +108,34 @@ class RuntimeSessionStore:
     persistence mechanism; instances are empty after every backend restart.
     """
 
-    def __init__(self, *, ttl: timedelta = timedelta(hours=8)) -> None:
+    def __init__(
+        self,
+        *,
+        ttl: timedelta = timedelta(hours=8),
+        max_sessions: int | None = None,
+    ) -> None:
         if ttl <= timedelta(0):
             raise ValueError("Runtime session TTL must be positive")
+        if max_sessions is not None and max_sessions < 1:
+            raise ValueError("Runtime session cap must be at least one")
         self._ttl = ttl
+        self._max_sessions = max_sessions
         self._sessions: dict[str, RuntimeSession] = {}
         self._lock = threading.RLock()
+
+    def __len__(self) -> int:
+        with self._lock:
+            self._purge_expired_locked()
+            return len(self._sessions)
+
+    def _cap_locked(self) -> int:
+        if self._max_sessions is not None:
+            return self._max_sessions
+        return runtime_session_cap()
+
+    def _evict_oldest_locked(self) -> None:
+        oldest = min(self._sessions.values(), key=lambda item: item.created_at)
+        del self._sessions[oldest.id]
 
     def create(
         self,
@@ -124,6 +146,9 @@ class RuntimeSessionStore:
         setup = validate_runtime_setup(profile_id, configuration, credentials)
         with self._lock:
             self._purge_expired_locked()
+            cap = self._cap_locked()
+            while len(self._sessions) >= cap:
+                self._evict_oldest_locked()
             now = _utcnow()
             session = RuntimeSession(
                 id=secrets.token_urlsafe(32),
@@ -275,12 +300,6 @@ def parse_session_payload(payload: Any) -> tuple[str, dict[str, Any], dict[str, 
     return profile_id.strip(), configuration, credentials
 
 
-def redact_session_error(exc: Exception, session: RuntimeSession | None = None) -> str:
-    """Return a safe error string without any credential literal."""
-
-    values: tuple[str, ...] = () if session is None else tuple(session._credentials.values())
-    redacted = redact_secrets(str(exc), values)
-    return str(redacted).replace(REDACTED, REDACTED)
 
 
 def _mapping_payload(value: Any, name: str) -> dict[str, Any]:

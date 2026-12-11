@@ -14,13 +14,16 @@ import json
 import logging
 import os
 import re
-import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException
+
+from .runtime_limits import allow_server_api_key, server_key_daily_requests
+from .server_key_budget import check_server_key_request
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 
 logger = logging.getLogger(__name__)
 
@@ -52,23 +55,42 @@ def parse_folder_id(value: str) -> str:
     )
 
 
-def _api_key(supplied: str | None) -> str:
-    key = (
-        (supplied or "").strip()
-        or os.environ.get("GOOGLE_API_KEY", "").strip()
-        or os.environ.get("GEMINI_API_KEY", "").strip()
-    )
-    if not key:
-        raise HTTPException(
-            status_code=400,
-            detail="No Google API key available for Drive access.",
-        )
-    return key
+def drive_api_key(supplied: str | None) -> str:
+    explicit = (supplied or "").strip()
+    if explicit:
+        return explicit
+
+    if allow_server_api_key():
+        key = os.environ.get("GOOGLE_API_KEY", "").strip() or os.environ.get(
+            "GEMINI_API_KEY", ""
+        ).strip()
+        if key:
+            check_server_key_request(server_key_daily_requests())
+            return key
+
+    detail = "No Google API key available for Drive access."
+    if os.environ.get("GOOGLE_API_KEY", "").strip() or os.environ.get(
+        "GEMINI_API_KEY", ""
+    ).strip():
+        detail += " The server's key is disabled (set ALLOW_SERVER_API_KEY=true to use it)."
+    raise HTTPException(status_code=400, detail=detail)
 
 
-def _get(url: str, timeout: int = 60) -> bytes:
+def auth_request(url: str, api_key: str) -> urllib.request.Request:
+    """Build a Drive request with the key in a header, never the URL.
+
+    Query-string keys leak into exception text, logs, and proxy records. Google
+    accepts ``X-Goog-Api-Key``, so nothing secret belongs in the URL.
+    """
+
+    return urllib.request.Request(url, headers={"X-Goog-Api-Key": api_key})
+
+
+def _get(url: str, api_key: str, timeout: int = 60) -> bytes:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(
+            auth_request(url, api_key), timeout=timeout
+        ) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
@@ -82,48 +104,64 @@ def _get(url: str, timeout: int = 60) -> bytes:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Drive refused the request ({exc.code}): {detail}. Check the "
-                    "folder is shared with 'anyone with the link' and that the "
-                    "Drive API is enabled for this key."
+                    "Drive refused the request. Check the folder is shared with "
+                    "'anyone with the link' and that the Drive API is enabled "
+                    "for this key."
                 ),
             ) from exc
-        raise HTTPException(status_code=502, detail=f"Drive error {exc.code}: {detail}") from exc
+        raise HTTPException(status_code=502, detail="Drive error") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach Drive: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Could not reach Drive") from exc
 
 
-def list_drive_videos(*, folder: str, api_key: str) -> dict[str, object]:
-    """List the video files in a link-shared Drive folder."""
+def list_drive_videos(*, folder: str, api_key: str, max_videos: int = 50) -> dict[str, object]:
+    """List the video files in a link-shared Drive folder.
+
+    Follows ``nextPageToken`` until either the folder is exhausted or
+    ``max_videos`` videos have been collected, so folders with more than one
+    page of results are not silently truncated.
+    """
 
     folder_id = parse_folder_id(folder)
     key = api_key
+    max_videos = max(1, min(int(max_videos), 1000))
 
-    query = urllib.parse.urlencode(
-        {
-            "q": f"'{folder_id}' in parents and trashed = false",
-            "fields": "files(id,name,mimeType,size,videoMediaMetadata/durationMillis)",
-            "pageSize": "100",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-            "key": key,
-        }
-    )
-    payload = json.loads(_get(f"https://www.googleapis.com/drive/v3/files?{query}"))
-
-    files = []
-    for item in payload.get("files", []):
-        if not str(item.get("mimeType", "")).startswith(VIDEO_MIME_PREFIX):
-            continue
-        millis = (item.get("videoMediaMetadata") or {}).get("durationMillis")
-        files.append(
+    files: list[dict[str, object]] = []
+    page_token: str | None = None
+    while len(files) < max_videos:
+        query = urllib.parse.urlencode(
             {
-                "id": item.get("id"),
-                "name": item.get("name"),
-                "mime_type": item.get("mimeType"),
-                "size_bytes": int(item["size"]) if str(item.get("size", "")).isdigit() else None,
-                "duration_seconds": round(int(millis) / 1000, 1) if millis else None,
+                "q": f"'{folder_id}' in parents and trashed = false",
+                "fields": "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata/durationMillis)",
+                "pageSize": "100",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+                **({"pageToken": page_token} if page_token else {}),
             }
         )
+        payload = json.loads(
+            _get(f"https://www.googleapis.com/drive/v3/files?{query}", key)
+        )
+
+        for item in payload.get("files", []):
+            if not str(item.get("mimeType", "")).startswith(VIDEO_MIME_PREFIX):
+                continue
+            millis = (item.get("videoMediaMetadata") or {}).get("durationMillis")
+            files.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
+                    "mime_type": item.get("mimeType"),
+                    "size_bytes": int(item["size"]) if str(item.get("size", "")).isdigit() else None,
+                    "duration_seconds": round(int(millis) / 1000, 1) if millis else None,
+                }
+            )
+            if len(files) >= max_videos:
+                break
+
+        page_token = payload.get("nextPageToken")
+        if not page_token:
+            break
 
     return {"folder_id": folder_id, "count": len(files), "files": files}
 
@@ -133,21 +171,26 @@ def list_drive_videos_route(
     folder: str = Form(...),
     api_key: str | None = Form(None),
 ) -> dict[str, object]:
-    return list_drive_videos(folder=folder, api_key=_api_key(api_key))
+    return list_drive_videos(folder=folder, api_key=drive_api_key(api_key))
 
 
 def fetch_drive_file(file_id: str, destination: Path, api_key: str) -> None:
     """Download one Drive file to disk."""
 
-    query = urllib.parse.urlencode({"alt": "media", "key": api_key, "supportsAllDrives": "true"})
+    query = urllib.parse.urlencode({"alt": "media", "supportsAllDrives": "true"})
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?{query}"
     try:
-        with urllib.request.urlopen(url, timeout=600) as response, destination.open("wb") as handle:
-            shutil.copyfileobj(response, handle)
+        with urllib.request.urlopen(
+            auth_request(url, api_key), timeout=600
+        ) as response, destination.open("wb") as handle:
+            try:
+                copy_upload_limited(response, handle)
+            except UploadTooLargeError:
+                raise
     except urllib.error.HTTPError as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"Drive would not return that file ({exc.code}).",
+            detail="Drive would not return that file.",
         ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not download from Drive: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Could not download from Drive") from exc

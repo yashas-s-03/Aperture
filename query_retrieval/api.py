@@ -14,10 +14,50 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from processing_indexing.library import media_path_for_source
+from processing_indexing.request_guard import (
+    RequestGuardMiddleware,
+    ROUTE_CLASSES,
+    RouteClass,
+    SecurityHeadersMiddleware,
+)
+from processing_indexing.runtime_limits import (
+    configure_logging,
+    cors_allowed_origins,
+    cors_allow_origin_regex,
+    enable_api_docs,
+)
 from processing_indexing.runtime_profiles import redact_validation_errors
 from query_retrieval import config, encoders
 from query_retrieval.decomposition import decompose_query
 from query_retrieval.fusion import rrf_fuse
+
+
+class LocalModelsUnavailableError(HTTPException):
+    """Raised when the local query model stack is not installed on this
+    deployment.  The Docker image does not ship torch/transformers, so the
+    /api/query/* routes cannot serve local-model queries."""
+
+    def __init__(self):
+        self.code = "local_models_unavailable"
+        super().__init__(
+            status_code=503,
+            detail="The local query model stack is not available on this deployment.",
+        )
+
+
+def local_models_available() -> bool:
+    """Whether the local query model stack (torch, transformers, encoders)
+    can be imported on this deployment."""
+
+    try:
+        import torch  # noqa: F401
+        from transformers import AutoTokenizer  # noqa: F401
+
+        return True
+    except Exception:  # noqa: BLE001 - the stack simply isn't installed here
+        return False
+
+
 from query_retrieval.merge_windows import merge_windows
 from query_retrieval.models import (
     DecompositionResult,
@@ -29,7 +69,7 @@ from query_retrieval.models import (
     VerifyRequest,
     VerifyResponse,
 )
-from query_retrieval.qdrant_client import (
+from query_retrieval.qdrant_access import (
     QdrantSearchError,
     search_audio,
     search_caption,
@@ -39,18 +79,44 @@ from query_retrieval.qdrant_client import (
 from query_retrieval.verification import verify_candidate
 
 logger = logging.getLogger(__name__)
+configure_logging()
 
-app = FastAPI(title="Query & Retrieval Module", version="0.2.0")
+QUERY_ROUTE_CLASSES = ROUTE_CLASSES + (
+    # query_retrieval-specific routes
+    RouteClass("/search", None, "heavy", "retrieval calls encoders and Qdrant"),
+    RouteClass("/verify", None, "heavy", "verification calls the VLM"),
+    RouteClass("/health", None, "exempt", "query health is cheap"),
+)
+
+app = FastAPI(
+    title="Query & Retrieval Module",
+    version="0.2.0",
+    docs_url=None if not enable_api_docs() else "/docs",
+    redoc_url=None if not enable_api_docs() else "/redoc",
+    openapi_url=None if not enable_api_docs() else "/openapi.json",
+)
+app.add_middleware(
+    RequestGuardMiddleware, route_classes=QUERY_ROUTE_CLASSES
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_allowed_origins(),
+    allow_origin_regex=cors_allow_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
+
+@app.exception_handler(LocalModelsUnavailableError)
+def _local_models_unavailable_handler(_request, exc):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": exc.detail, "code": exc.code},
+    )
 
 
 @app.exception_handler(RequestValidationError)
-async def safe_request_validation_error(
+def safe_request_validation_error(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     """Do not reflect malformed verification credentials in 422 responses.
@@ -76,6 +142,8 @@ _SEARCH_FNS = {
 _encoders_ready = False
 _encoder_load_lock = threading.Lock()
 _RECENT_RESULTS_CACHE_SIZE = 500
+
+
 _recent_results: "OrderedDict[str, SearchResultItem]" = OrderedDict()
 _last_required_conditions: "OrderedDict[str, list[str]]" = OrderedDict()
 _runtime_session_resolver: Callable[[str], dict[str, Any]] | None = None
@@ -880,16 +948,20 @@ def search(request: SearchRequest) -> SearchResponse:
         and local_reranker_provider in _LOCAL_QWEN_RERANKER_PROVIDERS
     )
 
+    if not local_models_available():
+        raise LocalModelsUnavailableError()
+
     try:
         _load_encoders()
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, detail=f"Query models could not be loaded: {exc}") from exc
+        raise HTTPException(503, detail="Query models could not be loaded") from exc
 
     decomposition = _decompose(request)
     try:
         query_vectors, weights = _search_vectors(request, decomposition)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, detail=f"Query embeddings could not be generated: {exc}") from exc
+        logger.warning("Query embeddings could not be generated", exc_info=exc)
+        raise HTTPException(503, detail="Query embeddings could not be generated") from exc
     if not query_vectors:
         raise HTTPException(503, detail="All query encoders failed; search is unavailable.")
 
@@ -982,6 +1054,8 @@ def verify(request: VerifyRequest) -> VerifyResponse:
             status_code=404,
             detail="Verification is disabled (ENABLE_VERIFICATION=false).",
         )
+    if not local_models_available():
+        raise LocalModelsUnavailableError()
     required_conditions = request.required_conditions or _last_required_conditions.get(request.query, [])
     results: list[VerificationResult] = []
     for candidate_id in request.candidate_ids[: request.verification.top_n]:
@@ -1008,6 +1082,7 @@ def verify(request: VerifyRequest) -> VerifyResponse:
 def health() -> dict:
     return {
         "status": "ok" if _encoders_ready else "on_demand",
+        "local_models_available": local_models_available(),
         "verification_enabled": config.ENABLE_VERIFICATION,
         "vision_verification_supported": True,
         "decomposition_enabled": config.ENABLE_QUERY_DECOMPOSITION,

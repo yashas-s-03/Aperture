@@ -1,0 +1,18 @@
+# API-only runtime for the container image (see Dockerfile).
+#
+# The local-model stack (torch, faster-whisper, transformers, OpenCV, librosa)
+# lives in requirements-processing.txt and is not needed to serve the
+# API-based Gemini path. Keeping it out of the image avoids downloading
+# gigabytes of wheels and the models they would imply.
+fastapi>=0.115,<1
+# Starlette >= 0.27 is required for FileResponse byte-range support
+# (206/Content-Range/Accept-Ranges, 416 for unsatisfiable ranges).
+starlette>=0.27.0,<1
+uvicorn[standard]>=0.30,<1
+qdrant-client>=1.11,<1.12
+pydantic>=2.7,<3
+python-dotenv>=1.0,<2
+httpx>=0.27,<1
+google-genai>=1.0,<2
+openai>=1.68,<3
+python-multipart>=0.0.9,<1

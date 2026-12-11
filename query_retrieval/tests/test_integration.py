@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient as RealQdrantClient
 
-import query_retrieval.qdrant_client as qdrant_client_module
+import query_retrieval.qdrant_access as qdrant_access_module
 from query_retrieval import api, config, encoders
-from query_retrieval.qdrant_client import (
+from query_retrieval.qdrant_access import (
     connect_qdrant,
     search_visual,
     validate_collection_schema,
@@ -95,9 +95,9 @@ def test_near_identical_pair_ranks_top_and_hard_negative_ranks_last():
 def test_qdrant_unreachable_returns_clean_503_not_silent_empty_or_500(api_client, monkeypatch):
     """A real connection failure must be a loud, honest 503 - never a 500
     crash, and never a silent 200/[] that looks identical to "no matches"
-    or a mock/fake substitute. See qdrant_client.QdrantSearchError."""
+    or a mock/fake substitute. See qdrant_access.QdrantSearchError."""
     broken_client = RealQdrantClient(host="localhost", port=1, timeout=2)
-    monkeypatch.setattr(qdrant_client_module, "_client", broken_client)
+    monkeypatch.setattr(qdrant_access_module, "_client", broken_client)
     dims = {m: config.VECTOR_CONFIG[m]["dim"] for m in config.VECTOR_NAMES}
     monkeypatch.setattr(api, "encoders", type("E", (), {"encode_query": staticmethod(_fake_encode_query(dims))})())
 

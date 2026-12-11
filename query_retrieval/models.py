@@ -33,14 +33,6 @@ class WindowPayload(BaseModel):
     caption_available: bool = True
 
 
-class SearchHit(BaseModel):
-    """Normalized result from a single-modality Qdrant search."""
-
-    window_id: str
-    score: float
-    payload: WindowPayload
-
-
 class ModalityEvidence(BaseModel):
     """One modality's contribution to a candidate's fused RRF score."""
 

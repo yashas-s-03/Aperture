@@ -34,6 +34,30 @@ _LIBRARY_DIAGNOSTICS_MAX_BYTES = 1_000_000
 _LIBRARY_DIAGNOSTICS_LOCK = threading.Lock()
 _Result = TypeVar("_Result")
 
+# Hard cap on windows collected in a single listing so a runaway collection
+# cannot paginate forever. `truncated` is set when this cap or the requested
+# page boundary is hit.
+_MAX_LIST_WINDOWS = 10_000
+_WINDOW_LIST_BATCH = 256
+# Only the fields the list output actually reads. source_path is kept because
+# _safe_payload derives source_filename/media_available from it.
+_WINDOW_LIST_PAYLOAD_FIELDS = (
+    "video_id",
+    "window_id",
+    "start",
+    "end",
+    "caption",
+    "transcript",
+    "objects",
+    "actions",
+    "audio_events",
+    "search_terms",
+    "source_path",
+    "caption_direct",
+    "caption_available",
+    "embedding_profile",
+)
+
 
 class LibraryReadError(RuntimeError):
     """A safe, actionable error from a persistent-library Qdrant read."""
@@ -372,41 +396,66 @@ def list_windows(
     settings: Settings | None = None,
     video_id: str | None = None,
     limit: int = 100,
+    offset: int = 0,
     include_vectors: bool = False,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
+    """Page through every matching window, up to a hard cap.
+
+    Returns ``{"windows": [...], "truncated": bool}``. ``truncated`` is set
+    when more windows exist beyond the requested page or the hard cap was hit.
+    Only the payload fields the output needs are requested from Qdrant.
+    """
+
     settings = settings or Settings.from_env()
-    def read(client: QdrantClient) -> list[dict[str, Any]]:
+
+    def read(client: QdrantClient) -> dict[str, Any]:
         if not client.collection_exists(settings.collection_name):
-            return []
+            return {"windows": [], "truncated": False}
         ensure_window_payload_indexes(client, settings.collection_name)
-        records, _ = client.scroll(
-            collection_name=settings.collection_name,
-            scroll_filter=_filter(video_id=video_id),
-            limit=max(1, min(limit, 500)),
-            with_payload=True,
-            with_vectors=include_vectors,
-        )
-        result = []
-        for record in records:
-            entry = {
-                "point_id": str(record.id),
-                "payload": _safe_payload(record.payload),
-            }
-            if include_vectors:
-                vectors = record.vector or {}
-                entry["vectors"] = {
-                    name: _summary(values)
-                    for name, values in vectors.items()
-                    if isinstance(values, list)
+
+        collected: list[dict[str, Any]] = []
+        scroll_offset = None
+        while len(collected) < _MAX_LIST_WINDOWS:
+            batch = min(_WINDOW_LIST_BATCH, _MAX_LIST_WINDOWS - len(collected))
+            records, next_offset = client.scroll(
+                collection_name=settings.collection_name,
+                scroll_filter=_filter(video_id=video_id),
+                offset=scroll_offset,
+                limit=batch,
+                with_payload=list(_WINDOW_LIST_PAYLOAD_FIELDS),
+                with_vectors=include_vectors,
+            )
+            if not records:
+                break
+            for record in records:
+                entry = {
+                    "point_id": str(record.id),
+                    "payload": _safe_payload(record.payload),
                 }
-            result.append(entry)
-        return sorted(
-            result,
+                if include_vectors:
+                    vectors = record.vector or {}
+                    entry["vectors"] = {
+                        name: _summary(values)
+                        for name, values in vectors.items()
+                        if isinstance(values, list)
+                    }
+                collected.append(entry)
+            scroll_offset = next_offset
+            if next_offset is None:
+                break
+
+        collected.sort(
             key=lambda row: (
                 row["payload"].get("video_id", ""),
                 row["payload"].get("start", 0),
-            ),
+            )
         )
+        total = len(collected)
+        truncated = total >= _MAX_LIST_WINDOWS or (offset + limit) < total
+        return {
+            "windows": collected[offset : offset + limit],
+            "truncated": truncated,
+        }
 
     return _read_with_retries(
         settings=settings,
@@ -455,7 +504,7 @@ def get_window(
 
 def list_videos(settings: Settings | None = None, limit: int = 500) -> list[dict[str, Any]]:
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in list_windows(settings=settings, limit=limit):
+    for row in list_windows(settings=settings, limit=limit)["windows"]:
         video_id = str(row["payload"].get("video_id", "unknown"))
         groups[video_id].append(row["payload"])
     return [

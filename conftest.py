@@ -10,6 +10,23 @@ import pytest
 os.environ["COLLECTION_NAME"] = "video_windows_query_test"
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limit_state() -> None:
+    """Clear shared limiter state around every test.
+
+    Both FastAPI apps keep one long-lived RequestGuardMiddleware, and a fast
+    full-suite run issues more heavy requests from the same ``testclient``
+    than the default 30-per-minute budget.  Without this reset, tests late in
+    the run see a stale 429 from earlier cases.  Production never calls it.
+    """
+
+    from processing_indexing.request_guard import reset_rate_limit_state
+
+    reset_rate_limit_state()
+    yield
+    reset_rate_limit_state()
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--require-qdrant",

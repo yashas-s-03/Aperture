@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,7 +36,20 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
+from .provider_errors import ProviderError, log_provider_failure
+from .server_key_budget import (
+    check_server_key_request,
+    charge_server_key_minutes,
+)
 from .search_prompt import build_search_prompt
+from .runtime_limits import (
+    allow_server_api_key,
+    clip_ttl_minutes,
+    max_video_seconds,
+    server_key_daily_requests,
+    server_key_daily_video_minutes,
+)
+from .upload_guard import UploadTooLargeError, copy_upload_limited
 from .chunking import (
     CHUNK_SECONDS,
     MAX_PARALLEL_CHUNKS,
@@ -57,8 +71,10 @@ MAX_MOMENTS = 4
 # Longest single returned section. Anything longer is a region, not a moment.
 MAX_SECTION_SECONDS = 30.0
 
-# Clips live for the life of the backend process and are cleaned up on restart.
-_CLIP_ROOT = Path(tempfile.gettempdir()) / "rvce_quick_demo"
+# Generated clips live under a project-specific temp namespace. Each request
+# sweeps directories older than CLIP_TTL_MINUTES so an unattended server does
+# not accumulate them until restart.
+CLIP_ROOT = Path(tempfile.gettempdir()) / "aperture_quick"
 
 _IMAGE_MIME = {
     ".jpg": "image/jpeg",
@@ -69,7 +85,7 @@ _IMAGE_MIME = {
     ".bmp": "image/bmp",
 }
 
-_VIDEO_MIME = {
+VIDEO_MIME = {
     ".mp4": "video/mp4",
     ".webm": "video/webm",
     ".mov": "video/quicktime",
@@ -106,7 +122,74 @@ _MOMENT_SCHEMA: dict[str, Any] = {
 }
 
 
-def _probe_duration(path: Path) -> float | None:
+def sweep_expired_clips() -> int:
+    """Delete request directories older than ``CLIP_TTL_MINUTES``.
+
+    Best-effort: a file removed concurrently by another request or held open by
+    the OS must never fail a user request. Symlinks are never followed. Returns
+    the number of directories removed, which is useful in tests and logs.
+    """
+
+    cutoff = time.time() - clip_ttl_minutes() * 60
+    removed = 0
+    try:
+        entries = list(CLIP_ROOT.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_symlink():
+                # Never follow a symlink: the target lives outside this root.
+                continue
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+        except OSError:
+            logger.debug("could not inspect %s during clip sweep", entry, exc_info=True)
+    if removed:
+        logger.info("swept %d expired clip director(ies)", removed)
+    return removed
+
+
+def _leave_only_clips(workspace: Path) -> None:
+    """Remove everything in ``workspace`` except playable ``clip_*.mp4`` files.
+
+    Called on a successful quick search so only the clips to be played back
+    linger in the temp root; the background sweeper then expires them by TTL.
+    """
+
+    for entry in workspace.iterdir():
+        if entry.is_file() and entry.name.startswith("clip_") and entry.name.endswith(".mp4"):
+            continue
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("could not clean up %s after quick search", entry, exc_info=True)
+
+
+def save_upload(upload: UploadFile, destination: Path) -> int:
+    """Stream one upload to disk, enforcing the configured size cap."""
+
+    with destination.open("wb") as handle:
+        try:
+            return copy_upload_limited(upload.file, handle)
+        except UploadTooLargeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+
+
+def check_video_duration(duration: float | None) -> None:
+    """Refuse videos longer than the configured maximum."""
+
+    limit = max_video_seconds()
+    if duration is not None and duration > limit:
+        minutes = max(1, int(round(limit / 60)))
+        raise VideoTooLongError(minutes)
+
+
+def probe_duration(path: Path) -> float | None:
     """Return a video's duration in seconds, or None if it cannot be read."""
 
     command = [
@@ -149,7 +232,7 @@ def _duration_clause(duration: float | None) -> str:
     )
 
 
-def _language_clause(language: str) -> str:
+def language_clause(language: str) -> str:
     """Ask for user-visible text in the chosen language, without touching data."""
 
     if not language or language.strip().lower() in {"", "english", "auto"}:
@@ -172,133 +255,57 @@ def _language_clause(language: str) -> str:
     )
 
 
-def _multimodal_prompt(
-    *, query: str, spoken: bool, image_count: int, reference_clip: bool
-) -> str:
-    """Build a prompt describing exactly which attachments were supplied.
+class ApiKeyRequiredError(HTTPException):
+    """Raised when a request needs an API key but none is available."""
 
-    Attachments are listed in the same order they are appended to the request,
-    so the model can tell the footage being searched apart from the reference
-    material describing what to look for.
-    """
-
-    lines = [
-        "You are locating moments in a video that match a user's request.",
-        "",
-        "Attached files, in order:",
-        "1. The video to search. Every timestamp you return refers to this file.",
-    ]
-    position = 2
-    if spoken:
-        lines.append(
-            f"{position}. An audio recording of the user speaking their request. "
-            "Listen to it directly and act on what was asked. Do not merely "
-            "transcribe it."
-        )
-        position += 1
-    for _ in range(image_count):
-        lines.append(
-            f"{position}. A reference image showing a person, object, or scene "
-            "the user wants found in the video. Match on appearance, not on the "
-            "image's own background."
-        )
-        position += 1
-    if reference_clip:
-        lines.append(
-            f"{position}. A short reference clip. Find moments in the search "
-            "video that resemble what happens in this clip."
-        )
-        position += 1
-
-    lines.append("")
-    if query.strip():
-        lines.append(f'The user also typed: "{query.strip()}"')
-        lines.append("")
-    if spoken or image_count or reference_clip:
-        lines.append(
-            "Treat the attachments and any typed text as one combined request; "
-            "they describe the same target, not separate searches."
-        )
-        lines.append("")
-
-    lines.extend(
-        [
-            "Interpret the request generously: consider synonyms, related actions, "
-            "and visually similar events. The request may be in any language.",
-            "",
-            "Return every matching moment as structured JSON.",
-            "",
-            "Rules:",
-            "- start_seconds and end_seconds are measured from the start of the "
-            "search video (file 1).",
-            "- Keep each moment tight: prefer 2-10 seconds around the actual event.",
-            "- description is one short sentence describing what is visible in that "
-            "moment, grounded only in what the video actually shows.",
-            "- confidence is 0.0-1.0 for how well the moment matches the request.",
-            f"- Return the {MAX_MOMENTS} best matching sections of the video, "
-            "ordered by confidence, highest first. Cover distinct parts of the "
-            "video rather than several overlapping ranges around one event.",
-            f"- If fewer than {MAX_MOMENTS} sections genuinely match, return only "
-            "those that do. Do not pad the list with weak matches.",
-            "- If nothing matches, return an empty moments array and say so in "
-            "summary. Do not invent a moment.",
-            "- summary is one sentence: restate what was asked for, then say what "
-            "you found.",
-        ]
-    )
-    return "\n".join(lines)
+    def __init__(self, detail: str):
+        self.code = "api_key_required"
+        super().__init__(status_code=400, detail=detail)
 
 
-def _prompt(query: str) -> str:
-    return (
-        "You are locating moments in a video that match a user's request.\n\n"
-        f'User request: "{query}"\n\n'
-        "First interpret the request generously: consider synonyms, related "
-        "actions, and visually similar events, so a loosely worded request still "
-        "finds the right moment. Then watch the video and return every matching "
-        "moment as structured JSON.\n\n"
-        "Rules:\n"
-        "- start_seconds and end_seconds are measured from the start of the video.\n"
-        "- Keep each moment tight: prefer 2-10 seconds around the actual event.\n"
-        "- description is one short sentence describing what is visible in that "
-        "moment, grounded only in what the video actually shows.\n"
-        "- confidence is 0.0-1.0 for how well the moment matches the request.\n"
-        f"- Return the {MAX_MOMENTS} best matching sections of the video, ordered "
-        "by confidence, highest first. Cover distinct parts of the video rather "
-        "than several overlapping ranges around one event.\n"
-        f"- If fewer than {MAX_MOMENTS} sections genuinely match, return only "
-        "those that do. Do not pad the list with weak matches.\n"
-        "- If nothing in the video matches, return an empty moments array and say "
-        "so in summary. Do not invent a moment.\n"
-        "- summary is one sentence describing what you found overall."
-    )
+class VideoTooLongError(HTTPException):
+    """Raised when a video exceeds the configured duration limit."""
 
-
-def _resolve_api_key(supplied: str | None, model: str = "") -> str:
-    """Find a key for whichever provider the selected model belongs to."""
-
-    if is_openai_model(model):
-        key = (supplied or "").strip() or os.environ.get("OPENAI_API_KEY", "").strip()
-        if not key:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "No OpenAI API key available. Enter one in Developer settings, "
-                    "or set OPENAI_API_KEY in the backend environment."
-                ),
-            )
-        return key
-
-    key = (supplied or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        raise HTTPException(
-            status_code=400,
+    def __init__(self, limit_minutes: int):
+        self.code = "video_too_long"
+        super().__init__(
+            status_code=413,
             detail=(
-                "No Gemini API key available. Enter one in Developer settings, or "
-                "set GEMINI_API_KEY in the backend environment."
+                f"The video is longer than the {limit_minutes} minute limit. "
+                "Upload a shorter video or raise MAX_VIDEO_MINUTES on the server."
             ),
         )
-    return key
+
+
+def resolve_api_key(supplied: str | None, model: str = "") -> str:
+    """Find a key for whichever provider the selected model belongs to.
+
+    A caller-supplied key is always honoured. A key configured on the server is
+    only used when ``ALLOW_SERVER_API_KEY`` is enabled, so a public deployment
+    cannot silently spend the owner's quota on anonymous traffic.
+    """
+
+    explicit = (supplied or "").strip()
+    if explicit:
+        return explicit
+
+    if is_openai_model(model):
+        provider, variable = "OpenAI", "OPENAI_API_KEY"
+    else:
+        provider, variable = "Gemini", "GEMINI_API_KEY"
+
+    if allow_server_api_key():
+        server_key = os.environ.get(variable, "").strip()
+        if server_key:
+            check_server_key_request(server_key_daily_requests())
+            return server_key
+
+    detail = f"No {provider} API key available. Enter one in Developer settings."
+    if os.environ.get(variable, "").strip():
+        detail += " The server's key is disabled (set ALLOW_SERVER_API_KEY=true to use it)."
+    else:
+        detail += f" Or set {variable} in the backend environment."
+    raise ApiKeyRequiredError(detail)
 
 
 def _cut_clip(source: Path, start: float, end: float, destination: Path) -> bool:
@@ -463,26 +470,29 @@ def _transcode_to_mp3(source: Path, destination: Path) -> bool:
 
 
 @router.post("/voice-query")
-async def quick_voice_query(
+def quick_voice_query(
     audio: UploadFile = File(...),
     api_key: str | None = Form(None),
     model: str | None = Form(None),
 ) -> dict[str, Any]:
-    """Turn a spoken request into the search text, using the multimodal model."""
+    """Turn a spoken request into the search text, using the multimodal model.
+
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call is blocking network I/O and must never stall other requests.
+    """
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
 
-    workspace = _CLIP_ROOT / f"voice_{uuid.uuid4().hex}"
+    workspace = CLIP_ROOT / f"voice_{uuid.uuid4().hex}"
     workspace.mkdir(parents=True, exist_ok=True)
     try:
         suffix = Path(audio.filename or "clip.webm").suffix.lower() or ".webm"
         source = workspace / f"speech{suffix}"
         try:
-            with source.open("wb") as handle:
-                shutil.copyfileobj(audio.file, handle)
+            save_upload(audio, source)
         finally:
-            await audio.close()
+            audio.file.close()
 
         if not source.stat().st_size:
             raise HTTPException(status_code=400, detail="The recording was empty.")
@@ -510,7 +520,8 @@ async def quick_voice_query(
                 operation_name="voice_query",
             )
         except GeminiRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            log_provider_failure(logger, "voice query", exc)
+            raise ProviderError(exc) from exc
 
         return {
             "query": str(payload.get("query") or "").strip(),
@@ -522,7 +533,7 @@ async def quick_voice_query(
 
 
 @router.post("/search")
-async def quick_search(
+def quick_search(
     video: UploadFile = File(...),
     query: str = Form(""),
     audio: UploadFile | None = File(None),
@@ -534,9 +545,9 @@ async def quick_search(
 ) -> dict[str, Any]:
     """Upload a video and a request; get back playable clips of matching moments.
 
-    The request is either typed text or a spoken recording.  A recording is sent
-    to the model as audio alongside the video, so the model hears it natively;
-    there is no speech-to-text stage in front of it.
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call and chunk scanning are blocking work and must never stall other
+    requests.
     """
 
     normalized_query = (query or "").strip()
@@ -551,247 +562,301 @@ async def quick_search(
 
     # Resolve the model first: it decides which provider's key is needed.
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
 
     request_id = uuid.uuid4().hex
-    workspace = _CLIP_ROOT / request_id
+    workspace = CLIP_ROOT / request_id
     workspace.mkdir(parents=True, exist_ok=True)
 
-    suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
-    source = workspace / f"source{suffix}"
     try:
-        with source.open("wb") as handle:
-            shutil.copyfileobj(video.file, handle)
-    finally:
-        await video.close()
-
-    if not source.stat().st_size:
-        shutil.rmtree(workspace, ignore_errors=True)
-        raise HTTPException(status_code=400, detail="The uploaded video was empty.")
-
-    mime_type = _VIDEO_MIME.get(suffix, "video/mp4")
-
-    # A spoken request travels with the video as a second file, so the model
-    # receives the audio itself rather than text produced from it.
-    extra_media: list[tuple[Path, str]] = []
-    spoken_used = False
-    if spoken and audio is not None:
-        audio_suffix = Path(audio.filename or "speech.webm").suffix.lower() or ".webm"
-        raw_audio = workspace / f"request{audio_suffix}"
+        suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
+        source = workspace / f"source{suffix}"
         try:
-            with raw_audio.open("wb") as handle:
-                shutil.copyfileobj(audio.file, handle)
-        finally:
-            await audio.close()
-
-        if raw_audio.stat().st_size:
-            send_audio = raw_audio
-            if audio_suffix != ".mp3":
-                converted = workspace / "request.mp3"
-                if _transcode_to_mp3(raw_audio, converted):
-                    send_audio = converted
-                else:
-                    send_audio = None
-            if send_audio is not None:
-                extra_media.append((send_audio, "audio/mpeg"))
-                spoken_used = True
-
-    # Reference images: "find this person", "find this object".
-    image_count = 0
-    for index, item in enumerate(images or []):
-        if not getattr(item, "filename", ""):
-            continue
-        suffix = Path(item.filename or "ref.jpg").suffix.lower() or ".jpg"
-        if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}:
-            continue
-        path = workspace / f"reference_{index}{suffix}"
-        try:
-            with path.open("wb") as handle:
-                shutil.copyfileobj(item.file, handle)
-        finally:
-            await item.close()
-        if path.stat().st_size:
-            extra_media.append((path, _IMAGE_MIME.get(suffix, "image/jpeg")))
-            image_count += 1
-
-    # A short reference clip: "find more moments like this one".
-    reference_used = False
-    if reference is not None and getattr(reference, "filename", ""):
-        suffix = Path(reference.filename or "ref.mp4").suffix.lower() or ".mp4"
-        path = workspace / f"reference_clip{suffix}"
-        try:
-            with path.open("wb") as handle:
-                shutil.copyfileobj(reference.file, handle)
-        finally:
-            await reference.close()
-        if path.stat().st_size:
-            extra_media.append((path, _VIDEO_MIME.get(suffix, "video/mp4")))
-            reference_used = True
-
-    if not extra_media and not normalized_query:
-        shutil.rmtree(workspace, ignore_errors=True)
-        raise HTTPException(
-            status_code=400,
-            detail="The attachments could not be processed. Try again, or type the request.",
-        )
-
-    duration = _probe_duration(source)
-    prompt = (
-        build_search_prompt(
-            query=normalized_query,
-            spoken=spoken_used,
-            image_count=image_count,
-            reference_clip=reference_used,
-            max_moments=MAX_MOMENTS,
-        )
-        + _duration_clause(duration)
-        + _language_clause(language)
-    )
-
-    frames_sampled = 0
-    diagnostics_payload: dict[str, Any] = {"model": resolved_model}
-
-    if is_openai_model(resolved_model):
-        # OpenAI chat models take images, not video, so the footage is sampled
-        # into timestamped frames first. Attachments that are not images cannot
-        # be forwarded on this path.
-        frames = sample_frames(source, duration, workspace)
-        frames_sampled = len(frames)
-        try:
-            payload = openai_generate_moments(
-                api_key=resolved_key,
-                model=resolved_model,
-                prompt=prompt,
-                frames=frames,
-                response_schema=_MOMENT_SCHEMA,
-            )
-        except OpenAIRuntimeError as exc:
+            save_upload(video, source)
+        except HTTPException:
             shutil.rmtree(workspace, ignore_errors=True)
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        diagnostics_payload["frames_sampled"] = frames_sampled
-        diagnostics_payload["provider"] = "openai"
-        moments = _coerce_moments(payload, duration)
-    elif should_chunk(duration) and duration is not None:
-        # Long video: scan short chunks with known offsets instead of asking the
-        # model to keep time across the whole file.
-        chunks = split_into_chunks(source, duration, workspace)
-        if not chunks:
+            raise
+        finally:
+            video.file.close()
+
+        if not source.stat().st_size:
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise HTTPException(status_code=400, detail="The uploaded video was empty.")
+
+        mime_type = VIDEO_MIME.get(suffix, "video/mp4")
+
+        # A spoken request travels with the video as a second file, so the model
+        # receives the audio itself rather than text produced from it.
+        extra_media: list[tuple[Path, str]] = []
+        spoken_used = False
+        if spoken and audio is not None:
+            audio_suffix = Path(audio.filename or "speech.webm").suffix.lower() or ".webm"
+            raw_audio = workspace / f"request{audio_suffix}"
+            try:
+                save_upload(audio, raw_audio)
+            finally:
+                audio.file.close()
+
+            if raw_audio.stat().st_size:
+                send_audio = raw_audio
+                if audio_suffix != ".mp3":
+                    converted = workspace / "request.mp3"
+                    if _transcode_to_mp3(raw_audio, converted):
+                        send_audio = converted
+                    else:
+                        send_audio = None
+                if send_audio is not None:
+                    extra_media.append((send_audio, "audio/mpeg"))
+                    spoken_used = True
+
+        # Reference images: "find this person", "find this object".
+        image_count = 0
+        for index, item in enumerate(images or []):
+            if not getattr(item, "filename", ""):
+                continue
+            suffix = Path(item.filename or "ref.jpg").suffix.lower() or ".jpg"
+            if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}:
+                continue
+            path = workspace / f"reference_{index}{suffix}"
+            try:
+                save_upload(item, path)
+            finally:
+                item.file.close()
+            if path.stat().st_size:
+                extra_media.append((path, _IMAGE_MIME.get(suffix, "image/jpeg")))
+                image_count += 1
+
+        # A short reference clip: "find more moments like this one".
+        reference_used = False
+        if reference is not None and getattr(reference, "filename", ""):
+            suffix = Path(reference.filename or "ref.mp4").suffix.lower() or ".mp4"
+            path = workspace / f"reference_clip{suffix}"
+            try:
+                save_upload(reference, path)
+            finally:
+                reference.file.close()
+            if path.stat().st_size:
+                extra_media.append((path, VIDEO_MIME.get(suffix, "video/mp4")))
+                reference_used = True
+
+        if not extra_media and not normalized_query:
             shutil.rmtree(workspace, ignore_errors=True)
             raise HTTPException(
-                status_code=500, detail="The video could not be prepared for scanning."
+                status_code=400,
+                detail="The attachments could not be processed. Try again, or type the request.",
             )
 
-        runtime = GoogleGenAIRuntime(api_key=resolved_key)
-
-        def scan(chunk: Chunk) -> list[dict[str, Any]]:
-            chunk_prompt = (
-                build_search_prompt(
-                    query=normalized_query,
-                    spoken=spoken_used,
-                    image_count=image_count,
-                    reference_clip=reference_used,
-                    max_moments=MAX_MOMENTS,
-                )
-                + _duration_clause(chunk.duration_seconds)
-                + _language_clause(language)
+        duration = probe_duration(source)
+        if not api_key and allow_server_api_key():
+            charge_server_key_minutes(
+                duration / 60.0, server_key_daily_video_minutes()
             )
-            try:
-                chunk_payload, _ = runtime.generate_json(
-                    model=resolved_model,
-                    prompt=chunk_prompt,
-                    media_path=chunk.path,
-                    media_mime_type="video/mp4",
-                    extra_media=extra_media,
-                    response_schema=_MOMENT_SCHEMA,
-                    operation_name="quick_search_chunk",
-                )
-            except GeminiRuntimeError as exc:
-                # One bad chunk should not lose the rest of the video.
-                logger.warning("chunk at %.1fs failed: %s", chunk.offset_seconds, exc)
-                return []
-            found = _coerce_moments(chunk_payload, chunk.duration_seconds)
-            # Offsets are exact arithmetic, not the model's estimate.
-            for item in found:
-                item["start"] = round(item["start"] + chunk.offset_seconds, 2)
-                item["end"] = round(item["end"] + chunk.offset_seconds, 2)
-            return found
-
-        with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as pool:
-            per_chunk = list(pool.map(scan, chunks))
-
-        collected = [item for group in per_chunk for item in group]
-        collected.sort(key=lambda item: item["confidence"], reverse=True)
-
-        # Overlapping chunks can surface the same event twice.
-        moments = []
-        for candidate in collected:
-            if any(
-                candidate["start"] < kept["end"] and kept["start"] < candidate["end"]
-                for kept in moments
-            ):
-                continue
-            moments.append(candidate)
-            if len(moments) >= MAX_MOMENTS:
-                break
-        moments.sort(key=lambda item: item["start"])
-
-        if moments:
-            found = ", ".join(
-                f"{item['start']:.0f}s" for item in moments[:MAX_MOMENTS]
-            )
-            summary = f"Scanned the full {duration:.0f}s video and found {len(moments)} matching section(s), at {found}."
-        else:
-            summary = f"Scanned the full {duration:.0f}s video and found no matching sections."
-        payload = {"summary": summary}
-        diagnostics_payload = {
-            "model": resolved_model,
-            "provider": "gemini",
-            "strategy": "chunked",
-            "chunks": len(chunks),
-            "chunk_seconds": CHUNK_SECONDS,
-        }
-    else:
-        runtime = GoogleGenAIRuntime(api_key=resolved_key)
         try:
-            payload, diagnostics = runtime.generate_json(
-                model=resolved_model,
-                prompt=prompt,
-                media_path=source,
-                media_mime_type=mime_type,
-                extra_media=extra_media,
-                response_schema=_MOMENT_SCHEMA,
-                operation_name="quick_search",
-            )
-        except GeminiRuntimeError as exc:
+            check_video_duration(duration)
+        except HTTPException:
             shutil.rmtree(workspace, ignore_errors=True)
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        diagnostics_payload = diagnostics.as_dict()
-        diagnostics_payload["provider"] = "gemini"
-        moments = _coerce_moments(payload, duration)
-
-
-    results: list[dict[str, Any]] = []
-    for index, moment in enumerate(moments):
-        clip_name = f"clip_{index}.mp4"
-        clip_path = workspace / clip_name
-        playable = _cut_clip(source, moment["start"], moment["end"], clip_path)
-        results.append(
-            {
-                **moment,
-                "clip_url": f"/api/quick/clip/{request_id}/{clip_name}" if playable else None,
-            }
+            raise
+        prompt = (
+            build_search_prompt(
+                query=normalized_query,
+                spoken=spoken_used,
+                image_count=image_count,
+                reference_clip=reference_used,
+                max_moments=MAX_MOMENTS,
+            )
+            + _duration_clause(duration)
+            + language_clause(language)
         )
 
-    return {
-        "request_id": request_id,
-        "query": normalized_query,
-        "spoken": bool(extra_media),
-        "summary": str(payload.get("summary") or "").strip(),
-        "model": resolved_model,
-        "moments": results,
-        "frames_sampled": frames_sampled,
-        "diagnostics": diagnostics_payload,
-    }
+        frames_sampled = 0
+        diagnostics_payload: dict[str, Any] = {"model": resolved_model}
+
+        if is_openai_model(resolved_model):
+            # OpenAI chat models take images, not video, so the footage is sampled
+            # into timestamped frames first. Attachments that are not images cannot
+            # be forwarded on this path.
+            frames = sample_frames(source, duration, workspace)
+            frames_sampled = len(frames)
+            try:
+                payload = openai_generate_moments(
+                    api_key=resolved_key,
+                    model=resolved_model,
+                    prompt=prompt,
+                    frames=frames,
+                    response_schema=_MOMENT_SCHEMA,
+                )
+            except OpenAIRuntimeError as exc:
+                shutil.rmtree(workspace, ignore_errors=True)
+                log_provider_failure(logger, "OpenAI moment generation", exc)
+                raise ProviderError(exc) from exc
+            diagnostics_payload["frames_sampled"] = frames_sampled
+            diagnostics_payload["provider"] = "openai"
+            moments = _coerce_moments(payload, duration)
+        elif should_chunk(duration) and duration is not None:
+            # Long video: scan short chunks with known offsets instead of asking the
+            # model to keep time across the whole file.
+            chunks = split_into_chunks(source, duration, workspace)
+            if not chunks:
+                shutil.rmtree(workspace, ignore_errors=True)
+                raise HTTPException(
+                    status_code=500, detail="The video could not be prepared for scanning."
+                )
+
+            runtime = GoogleGenAIRuntime(api_key=resolved_key)
+            chunk_errors: list[BaseException] = []
+
+            def scan(chunk: Chunk) -> list[dict[str, Any]] | None:
+                chunk_prompt = (
+                    build_search_prompt(
+                        query=normalized_query,
+                        spoken=spoken_used,
+                        image_count=image_count,
+                        reference_clip=reference_used,
+                        max_moments=MAX_MOMENTS,
+                    )
+                    + _duration_clause(chunk.duration_seconds)
+                    + language_clause(language)
+                )
+                try:
+                    chunk_payload, _ = runtime.generate_json(
+                        model=resolved_model,
+                        prompt=chunk_prompt,
+                        media_path=chunk.path,
+                        media_mime_type="video/mp4",
+                        extra_media=extra_media,
+                        response_schema=_MOMENT_SCHEMA,
+                        operation_name="quick_search_chunk",
+                    )
+                except GeminiRuntimeError as exc:
+                    # One bad chunk should not lose the rest of the video, but it
+                    # must be counted: the summary cannot claim full coverage.
+                    logger.warning("chunk at %.1fs failed: %s", chunk.offset_seconds, exc)
+                    chunk_errors.append(exc)
+                    return None
+                found = _coerce_moments(chunk_payload, chunk.duration_seconds)
+                # Offsets are exact arithmetic, not the model's estimate.
+                for item in found:
+                    item["start"] = round(item["start"] + chunk.offset_seconds, 2)
+                    item["end"] = round(item["end"] + chunk.offset_seconds, 2)
+                return found
+
+            with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as pool:
+                per_chunk = list(pool.map(scan, chunks))
+
+            failed_chunks = sum(1 for group in per_chunk if group is None)
+            if failed_chunks == len(chunks):
+                shutil.rmtree(workspace, ignore_errors=True)
+                first_error = chunk_errors[0] if chunk_errors else GeminiRuntimeError(
+                    "chunk scan failed"
+                )
+                raise ProviderError(
+                    first_error,
+                    detail=(
+                        "The provider could not scan any part of this video. "
+                        "Try again, or use a shorter video."
+                    ),
+                )
+            scanned_chunks = len(chunks) - failed_chunks
+            collected = [
+                item
+                for group in per_chunk
+                if group is not None
+                for item in group
+            ]
+            collected.sort(key=lambda item: item["confidence"], reverse=True)
+
+            # Overlapping chunks can surface the same event twice.
+            moments = []
+            for candidate in collected:
+                if any(
+                    candidate["start"] < kept["end"] and kept["start"] < candidate["end"]
+                    for kept in moments
+                ):
+                    continue
+                moments.append(candidate)
+                if len(moments) >= MAX_MOMENTS:
+                    break
+            moments.sort(key=lambda item: item["start"])
+
+            coverage = (
+                f"Scanned all {len(chunks)} video sections"
+                if not failed_chunks
+                else f"Scanned {scanned_chunks} of {len(chunks)} video sections "
+                f"({failed_chunks} could not be scanned)"
+            )
+            if moments:
+                found = ", ".join(
+                    f"{item['start']:.0f}s" for item in moments[:MAX_MOMENTS]
+                )
+                summary = (
+                    f"{coverage} and found {len(moments)} matching section(s), at {found}."
+                )
+            elif failed_chunks:
+                summary = (
+                    f"{coverage}; no matching sections were found in the parts that "
+                    "could be scanned."
+                )
+            else:
+                summary = f"{coverage} and found no matching sections."
+            payload = {"summary": summary}
+            diagnostics_payload = {
+                "model": resolved_model,
+                "provider": "gemini",
+                "strategy": "chunked",
+                "chunks": len(chunks),
+                "chunks_failed": failed_chunks,
+                "chunk_seconds": CHUNK_SECONDS,
+            }
+        else:
+            runtime = GoogleGenAIRuntime(api_key=resolved_key)
+            try:
+                payload, diagnostics = runtime.generate_json(
+                    model=resolved_model,
+                    prompt=prompt,
+                    media_path=source,
+                    media_mime_type=mime_type,
+                    extra_media=extra_media,
+                    response_schema=_MOMENT_SCHEMA,
+                    operation_name="quick_search",
+                )
+            except GeminiRuntimeError as exc:
+                shutil.rmtree(workspace, ignore_errors=True)
+                log_provider_failure(logger, "quick search", exc)
+                raise ProviderError(exc) from exc
+            diagnostics_payload = diagnostics.as_dict()
+            diagnostics_payload["provider"] = "gemini"
+            moments = _coerce_moments(payload, duration)
+
+        results: list[dict[str, Any]] = []
+        for index, moment in enumerate(moments):
+            clip_name = f"clip_{index}.mp4"
+            clip_path = workspace / clip_name
+            playable = _cut_clip(source, moment["start"], moment["end"], clip_path)
+            results.append(
+                {
+                    **moment,
+                    "clip_url": f"/api/quick/clip/{request_id}/{clip_name}" if playable else None,
+                }
+            )
+
+        # Success: keep only playable clip_*.mp4 files; remove the source,
+        # chunks and any extra media so nothing else lingers in the temp root.
+        _leave_only_clips(workspace)
+
+        return {
+            "request_id": request_id,
+            "query": normalized_query,
+            "spoken": bool(extra_media),
+            "summary": str(payload.get("summary") or "").strip(),
+            "model": resolved_model,
+            "moments": results,
+            "frames_sampled": frames_sampled,
+            "diagnostics": diagnostics_payload,
+        }
+    except Exception:
+        # Any unexpected failure removes the whole workspace: nothing lingers.
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
 
 
 @router.get("/clip/{request_id}/{clip_name}")
@@ -802,7 +867,7 @@ def quick_clip(request_id: str, clip_name: str) -> FileResponse:
     # used to read arbitrary files from disk.
     if not request_id.isalnum() or not clip_name.replace("_", "").replace(".", "").isalnum():
         raise HTTPException(status_code=404, detail="Clip not found.")
-    clip_path = _CLIP_ROOT / request_id / clip_name
+    clip_path = CLIP_ROOT / request_id / clip_name
     if not clip_path.is_file():
         raise HTTPException(status_code=404, detail="Clip not found.")
     return FileResponse(clip_path, media_type="video/mp4")

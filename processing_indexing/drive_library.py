@@ -17,38 +17,69 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import shutil
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from datetime import datetime, timedelta
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from .drive_connector import fetch_drive_file, list_drive_videos, parse_folder_id, _api_key
-from .quick_demo import _CLIP_ROOT, _probe_duration, _resolve_api_key, DEFAULT_MODEL
+from .drive_connector import (
+    drive_api_key,
+    auth_request,
+    fetch_drive_file,
+    list_drive_videos,
+    parse_folder_id,
+)
+from .quick_demo import (
+    CLIP_ROOT,
+    check_video_duration,
+    probe_duration,
+    resolve_api_key,
+    DEFAULT_MODEL,
+)
 from .quick_index import index_video_file
 from .nvr_metadata import extract_time_filter, matches_constraint, parse_filename
+from .runtime_limits import (
+    allow_server_api_key,
+    allow_shared_library,
+    server_key_daily_video_minutes,
+)
+from .server_key_budget import charge_server_key_minutes
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/quick/library", tags=["quick"])
 
-_TOKEN = re.compile(r"[^\W\d_]+", re.UNICODE)
-
-
 def tokenize(text: str) -> list[str]:
-    """Lowercase word tokens. Unicode-aware so Indic scripts are not dropped."""
+    """Lowercase word tokens.
 
-    return [token.lower() for token in _TOKEN.findall(text or "")]
+    Digits are kept: camera numbers, dates, and times are meaningful query
+    terms. Combining marks are kept too, so scripts that encode a syllable
+    with a base letter plus a mark (Devanagari and other Indic scripts) are not
+    split into fragments.
+    """
+
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in text or "":
+        if char.isalnum() or unicodedata.category(char).startswith("M"):
+            current.append(char)
+        elif current:
+            tokens.append("".join(current).lower())
+            current = []
+    if current:
+        tokens.append("".join(current).lower())
+    return tokens
 
 
 @dataclass
@@ -135,6 +166,75 @@ class Library:
 
 LIBRARY = Library()
 
+_DEFAULT_LIBRARY_ID = "default"
+_MAX_LIBRARIES = 256
+_LIBRARIES: dict[str, Library] = {_DEFAULT_LIBRARY_ID: LIBRARY}
+_LIBRARIES_LOCK = threading.Lock()
+
+
+def normalize_library_id(value: str | None) -> str:
+    """Clamp a caller-supplied library id to a safe, bounded key.
+
+    An absent or blank id maps to the shared default library, which keeps the
+    pre-scoping behaviour for scripts and the test suite.
+    """
+
+    text = (value or "").strip()
+    return text[:128] if text else _DEFAULT_LIBRARY_ID
+
+
+def library_for(library_id: str | None) -> Library:
+    """Return the index for one browser, creating it lazily.
+
+    The registry is bounded so a client cannot grow it without limit by sending
+    fresh ids; the oldest library is evicted once the cap is reached.
+    """
+
+    key = normalize_library_id(library_id)
+    with _LIBRARIES_LOCK:
+        library = _LIBRARIES.get(key)
+        if library is None:
+            library = Library()
+            _LIBRARIES[key] = library
+            while len(_LIBRARIES) > _MAX_LIBRARIES:
+                oldest = next(iter(_LIBRARIES))
+                if oldest == _DEFAULT_LIBRARY_ID:
+                    # Re-insert the default at the tail and evict the next one.
+                    _LIBRARIES[_DEFAULT_LIBRARY_ID] = _LIBRARIES.pop(oldest)
+                    continue
+                del _LIBRARIES[oldest]
+        return library
+
+
+def media_url(library_id: str, video_id: str) -> str:
+    """Relative playback URL that carries the owning library id."""
+
+    library = urllib.parse.quote(normalize_library_id(library_id), safe="")
+    video = urllib.parse.quote(video_id, safe="")
+    return f"/api/quick/library/media/{video}?library={library}"
+
+
+class LibraryIdRequiredError(Exception):
+    """Raised when a Drive request omits the per-browser ``X-Library-Id``."""
+
+
+def require_library_id(library_id: str | None) -> str:
+    """Return a validated library id, or raise :class:`LibraryIdRequiredError`.
+
+    A missing, blank, or whitespace-only id maps to the shared default library
+    only when ``ALLOW_SHARED_LIBRARY=true``; otherwise every Drive request must
+    carry a per-browser id so one visitor cannot read or clear another's data.
+    """
+
+    if allow_shared_library():
+        return normalize_library_id(library_id)
+    text = (library_id or "").strip()
+    if not text:
+        raise LibraryIdRequiredError()
+    return normalize_library_id(library_id)
+
+
+
 
 def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]) -> float:
     """IDF-weighted overlap, length-normalised.
@@ -156,25 +256,28 @@ def _score(query_tokens: list[str], window: IndexedWindow, idf: dict[str, float]
 
 
 @router.post("/index-drive")
-async def index_drive_folder(
+def index_drive_folder(
     folder: str = Form(...),
     api_key: str | None = Form(None),
+    model_api_key: str | None = Form(None),
     model: str | None = Form(None),
     max_videos: int = Form(10),
+    library_id: str | None = Header(None, alias="X-Library-Id"),
 ) -> dict[str, Any]:
     """Download, index, and discard each video in a Drive folder in turn."""
 
+    library = library_for(require_library_id(library_id))
     folder_id = parse_folder_id(folder)
-    drive_key = _api_key(api_key)
+    drive_key = drive_api_key(api_key)
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    model_key = _resolve_api_key(None, resolved_model)
+    model_key = resolve_api_key(model_api_key, resolved_model)
 
-    listing = list_drive_videos(folder=folder_id, api_key=drive_key)
-    files = listing["files"][: max(1, min(int(max_videos), 50))]
+    listing = list_drive_videos(folder=folder_id, api_key=drive_key, max_videos=max_videos)
+    files = listing["files"]
     if not files:
         raise HTTPException(status_code=400, detail="No videos found in that folder.")
 
-    workspace = _CLIP_ROOT / f"drive_{uuid.uuid4().hex}"
+    workspace = CLIP_ROOT / f"drive_{uuid.uuid4().hex}"
     workspace.mkdir(parents=True, exist_ok=True)
 
     indexed: list[dict[str, Any]] = []
@@ -182,11 +285,17 @@ async def index_drive_folder(
 
     try:
         for item in files:
-            local = workspace / f"{item['id']}.mp4"
+            ext = Path(item.get("name", "")).suffix or ".mp4"
+            local = workspace / f"{item['id']}{ext}"
             try:
                 # One at a time: never hold more than a single video on disk.
                 fetch_drive_file(item["id"], local, drive_key)
-                duration = _probe_duration(local)
+                duration = probe_duration(local)
+                if not model_api_key and allow_server_api_key():
+                    charge_server_key_minutes(
+                        duration / 60.0, server_key_daily_video_minutes()
+                    )
+                check_video_duration(duration)
                 meta = parse_filename(item["name"])
                 result = index_video_file(
                     source=local,
@@ -217,7 +326,7 @@ async def index_drive_folder(
                 for window in windows:
                     window.tokens = Counter(tokenize(window.searchable_text()))
 
-                LIBRARY.add(
+                library.add(
                     {
                         "id": item["id"],
                         "name": item["name"],
@@ -231,10 +340,22 @@ async def index_drive_folder(
                     {"id": item["id"], "name": item["name"], "windows": len(windows)}
                 )
             except HTTPException as exc:
-                failures.append({"name": item["name"], "error": str(exc.detail)[:160]})
-            except Exception as exc:  # noqa: BLE001 - one bad video must not stop the run
-                logger.warning("indexing %s failed: %s", item["name"], exc)
-                failures.append({"name": item["name"], "error": str(exc)[:160]})
+                code = getattr(exc, "code", None)
+                if isinstance(code, str) and code.startswith("provider_"):
+                    failures.append(
+                        {
+                            "name": item["name"],
+                            "error": str(exc.detail),
+                            "code": code,
+                        }
+                    )
+                else:
+                    failures.append(
+                        {"name": item["name"], "error": "Drive request failed"}
+                    )
+            except Exception:  # noqa: BLE001 - one bad video must not stop the run
+                logger.warning("indexing %s failed", item["name"])
+                failures.append({"name": item["name"], "error": "Drive request failed"})
             finally:
                 # Discard the download immediately; only text is kept.
                 local.unlink(missing_ok=True)
@@ -245,20 +366,25 @@ async def index_drive_folder(
         "folder_id": folder_id,
         "indexed": indexed,
         "failed": failures,
-        "total_windows": len(LIBRARY.windows),
-        "total_videos": len(LIBRARY.videos),
+        "total_windows": len(library.windows),
+        "total_videos": len(library.videos),
         "model": resolved_model,
     }
 
 
 @router.post("/search")
-def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, Any]:
+def search_library(
+    query: str = Form(...),
+    top_k: int = Form(8),
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
     """Rank stored windows against the query. No model call, no video access."""
 
+    library = library_for(require_library_id(library_id))
     text = (query or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Enter something to search for.")
-    if not LIBRARY.windows:
+    if not library.windows:
         return {"query": text, "results": [], "searched_windows": 0, "note": "library is empty"}
 
     # Pull "tuesday afternoon" / "CAM02" out before scoring, so the literal
@@ -266,7 +392,7 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
     text, constraint = extract_time_filter(text, datetime.now())
     candidates = [
         window
-        for window in LIBRARY.windows
+        for window in library.windows
         if matches_constraint(window.recorded_at, window.camera, constraint)
     ]
     if not text.strip():
@@ -277,19 +403,19 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
             payload = window.public()
             payload["score"] = 1.0
             payload["relative"] = 1.0
-            payload["media_url"] = f"/api/quick/library/media/{window.video_id}"
+            payload["media_url"] = media_url(library_id or "", window.video_id)
             results.append(payload)
         return {
             "query": query,
             "filter": constraint,
             "results": results,
-            "searched_windows": len(LIBRARY.windows),
+            "searched_windows": len(library.windows),
             "matched_windows": len(candidates),
         }
 
     query_tokens = tokenize(text)
-    frequency = LIBRARY.document_frequency()
-    total = len(LIBRARY.windows) or 1
+    frequency = library.document_frequency()
+    total = len(library.windows) or 1
     idf = {
         token: math.log(1 + total / (1 + frequency.get(token, 0)))
         for token in set(query_tokens)
@@ -306,7 +432,7 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
         payload["score"] = round(score, 5)
         # Relative to the top hit, so the bar reads as ranking not probability.
         payload["relative"] = round(score / best, 3) if best else 0.0
-        payload["media_url"] = f"/api/quick/library/media/{window.video_id}"
+        payload["media_url"] = media_url(library_id or "", window.video_id)
         results.append(payload)
 
     return {
@@ -314,49 +440,58 @@ def search_library(query: str = Form(...), top_k: int = Form(8)) -> dict[str, An
         "effective_query": text,
         "filter": constraint,
         "results": results,
-        "searched_windows": len(LIBRARY.windows),
+        "searched_windows": len(library.windows),
         "matched_windows": len(scored),
     }
 
 
 @router.get("/videos")
-def list_library() -> dict[str, Any]:
+def list_library(
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
+    library = library_for(require_library_id(library_id))
     return {
-        "videos": list(LIBRARY.videos.values()),
-        "total_windows": len(LIBRARY.windows),
+        "videos": list(library.videos.values()),
+        "total_windows": len(library.windows),
     }
 
 
 @router.post("/clear")
-def clear_library() -> dict[str, Any]:
-    LIBRARY.clear()
+def clear_library(
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> dict[str, Any]:
+    library_for(require_library_id(library_id)).clear()
     return {"cleared": True}
 
 
 @router.get("/media/{video_id}")
-def library_media(video_id: str) -> StreamingResponse:
+def library_media(
+    video_id: str,
+    library: str | None = None,
+    library_id: str | None = Header(None, alias="X-Library-Id"),
+) -> StreamingResponse:
     """Stream one indexed video from Drive on demand.
 
     Nothing is cached locally: the file was deleted after indexing, so playback
-    fetches it fresh. Only videos in the library are reachable, so this cannot
-    be used to proxy arbitrary Drive ids.
+    fetches it fresh. Only videos in the caller's library are reachable, so this
+    cannot be used to proxy arbitrary Drive ids. The library id is accepted as a
+    query parameter because an HTML ``<video>`` element cannot send a header.
     """
 
-    if video_id not in LIBRARY.videos:
+    scoped = library_for(require_library_id(library if library is not None else library_id))
+    if video_id not in scoped.videos:
         raise HTTPException(status_code=404, detail="Not in the library.")
 
-    key = _api_key(None)
-    query = urllib.parse.urlencode(
-        {"alt": "media", "key": key, "supportsAllDrives": "true"}
-    )
+    key = drive_api_key(None)
+    query = urllib.parse.urlencode({"alt": "media", "supportsAllDrives": "true"})
     url = f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(video_id)}?{query}"
 
     try:
-        upstream = urllib.request.urlopen(url, timeout=600)
-    except urllib.error.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Drive refused playback ({exc.code}).") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach Drive: {exc}") from exc
+        upstream = urllib.request.urlopen(auth_request(url, key), timeout=600)
+    except urllib.error.HTTPError:
+        raise HTTPException(status_code=502, detail="Drive refused playback.") from None
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Could not reach Drive") from None
 
     def chunks():
         try:

@@ -91,7 +91,10 @@ _SECRET_PATTERNS = (
 def redact_text(value: object, *, limit: int = 500) -> str:
     """Return a bounded diagnostic string with common credential forms hidden."""
 
-    text = str(value).splitlines()[0] if value is not None else ""
+    if value is None:
+        return ""
+    lines = str(value).splitlines()
+    text = lines[0] if lines else ""
     for pattern, preserve_prefix in _SECRET_PATTERNS:
         if preserve_prefix:
             text = pattern.sub(r"\1[REDACTED]", text)
@@ -243,7 +246,7 @@ def call_with_retry(
     for attempt in range(1, resolved_policy.max_attempts + 1):
         try:
             result = operation()
-        except BaseException as exc:  # provider SDK exceptions are third-party types
+        except Exception as exc:  # provider SDK exceptions are third-party types
             error = classify_gemini_error(exc, attempt=attempt)
             will_retry = error.retryable and attempt < resolved_policy.max_attempts
             delay = resolved_policy.delay_for_attempt(attempt) if will_retry else 0.0

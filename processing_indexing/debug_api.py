@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import mimetypes
 import os
-import re
+import threading
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +28,7 @@ from query_retrieval.models import (
 )
 
 from .config import Settings
-from .debug_jobs import JobManager, sanitize
+from .debug_jobs import JobManager, TERMINAL_JOB_STATUSES, sanitize
 from .library import (
     LibraryReadError,
     collection_health,
@@ -37,10 +40,47 @@ from .library import (
 )
 from .preflight import model_statuses
 from .probe import VideoProbeError
-from .quick_demo import router as quick_demo_router
+from .upload_guard import UploadTooLargeError
+from .server_key_budget import ServerKeyBudgetExhausted
+from .quick_demo import (
+    ApiKeyRequiredError,
+    router as quick_demo_router,
+    sweep_expired_clips,
+)
 from .quick_index import router as quick_index_router
 from .drive_connector import router as drive_router
-from .drive_library import router as drive_library_router
+from .drive_library import (
+    LibraryIdRequiredError,
+    router as drive_library_router,
+)
+from .request_guard import (
+    RequestGuardMiddleware,
+    ROUTE_CLASSES,
+    SecurityHeadersMiddleware,
+)
+from .runtime_limits import (
+    allow_server_api_key,
+    clip_ttl_minutes,
+    configure_logging,
+    cors_allowed_origins,
+    cors_allow_origin_regex,
+    enable_api_docs,
+    enable_console_routes,
+    enable_metrics,
+    log_client_ip,
+    max_upload_megabytes,
+    max_video_seconds,
+    server_key_daily_requests,
+    server_key_daily_video_minutes,
+)
+from .observability import (
+    AccessLogMiddleware,
+    RequestIdMiddleware,
+    counters,
+    error_payload,
+    health_ready,
+    uptime_seconds,
+)
 from .runtime_profiles import (
     RuntimeProfileError,
     get_profile,
@@ -55,46 +95,182 @@ from .runtime_sessions import (
     parse_session_payload,
 )
 
-app = FastAPI(title="Processing Debug API")
+_sweeper_stop: threading.Event | None = None
+_sweeper_thread: threading.Thread | None = None
+
+
+def _sweeper_loop(stop_event: threading.Event) -> None:
+    """Background clip sweeper.
+
+    Runs one sweep at startup, then repeats every ``max(60, CLIP_TTL_MINUTES*6)``
+    seconds.  Deletes only direct children of the clip root older than the TTL,
+    skips symlinks, ignores errors, and stops cleanly when the event is set.
+    """
+
+    interval = max(60, clip_ttl_minutes() * 6)
+    sweep_expired_clips()  # one sweep at startup
+    while not stop_event.wait(interval):
+        sweep_expired_clips()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the clip sweeper on startup and stop it cleanly on shutdown."""
+
+    global _sweeper_stop, _sweeper_thread
+    _sweeper_stop = threading.Event()
+    _sweeper_thread = threading.Thread(
+        target=_sweeper_loop, args=(_sweeper_stop,), daemon=True
+    )
+    _sweeper_thread.start()
+    try:
+        yield
+    finally:
+        _sweeper_stop.set()
+        _sweeper_thread.join(timeout=5)
+
+
+app = FastAPI(
+    title="Processing Debug API",
+    lifespan=lifespan,
+    docs_url=None if not enable_api_docs() else "/docs",
+    redoc_url=None if not enable_api_docs() else "/redoc",
+    openapi_url=None if not enable_api_docs() else "/openapi.json",
+)
 logger = logging.getLogger(__name__)
+configure_logging()
+
 MULTIPART_PARSE_ERROR = "There was an error parsing the body"
+# Starlette changed this detail string across releases; recognise both so the
+# actionable recovery message survives a dependency upgrade.
+_MULTIPART_PARSE_DETAILS = frozenset(
+    {MULTIPART_PARSE_ERROR, "Invalid multipart data."}
+)
 MULTIPART_RECOVERY_MESSAGE = (
     "The upload could not be read. Re-select the video and retry, keeping this page open until the upload completes."
 )
-_LOCAL_ORIGINS = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:3001",
-    "http://127.0.0.1:3001",
-    "http://localhost:3017",
-    "http://127.0.0.1:3017",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-# Deployed frontends are added at runtime: set ALLOWED_ORIGINS to a
-# comma-separated list of origins, or to "*" to allow any (demo only).
-_EXTRA_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
-# Vercel preview deployments get a new hostname per commit, so match the
-# project's whole subdomain space rather than pinning one URL.
-_ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
 app.add_middleware(
+    RequestGuardMiddleware,
+    route_classes=ROUTE_CLASSES,
+)
+app.add_middleware(
     CORSMiddleware,
-    allow_origins=_LOCAL_ORIGINS + _EXTRA_ORIGINS,
-    allow_origin_regex=_ORIGIN_REGEX,
+    allow_origins=cors_allowed_origins(),
+    allow_origin_regex=cors_allow_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(
+    AccessLogMiddleware, log_client_ip=log_client_ip()
+)
+# Console/dev routes are dev tooling.  When ENABLE_CONSOLE_ROUTES is false
+# (the Docker image sets it), they return 404 so the hosted image serves only
+# the Vite app.  The quick/product routes (/api/quick/*, /api/runtime/*) are
+# always available.
+_CONSOLE_ROUTE_PREFIXES = (
+    "/api/processing",
+    "/api/index",
+    "/api/query",
+    "/api/test-assets",
+)
+
+
+class ConsoleRouteMiddleware:
+    """404 console routes when ENABLE_CONSOLE_ROUTES is false."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and not enable_console_routes():
+            path = scope.get("path", "")
+            if path.startswith(_CONSOLE_ROUTE_PREFIXES):
+                response = JSONResponse(
+                    {"detail": "Console routes are disabled on this deployment."},
+                    status_code=404,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ConsoleRouteMiddleware)
+
+
+@app.exception_handler(LibraryIdRequiredError)
+async def _library_id_required_handler(_request, _exc):
+    return JSONResponse(
+        status_code=400,
+        content={
+            "detail": "An X-Library-Id header is required to scope Drive data to one browser.",
+            "code": "library_id_required",
+        },
+    )
+
+
+@app.exception_handler(ApiKeyRequiredError)
+async def _api_key_required_handler(_request, exc):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": exc.detail, "code": "api_key_required"},
+    )
+
+
+@app.exception_handler(ServerKeyBudgetExhausted)
+async def _server_key_budget_exhausted_handler(_request, exc):
+    return JSONResponse(
+        status_code=429,
+        content=error_payload(exc.detail, exc.code),
+    )
+
+
+@app.exception_handler(UploadTooLargeError)
+async def _upload_too_large_handler(_request, exc):
+    return JSONResponse(
+        status_code=413,
+        content=error_payload(exc.detail, exc.code),
+    )
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(_request, exc):
+    """Render every HTTPException through the safe error payload so no
+    provider text leaks into response bodies and every error carries the
+    request id."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_payload(exc.detail, getattr(exc, "code", None)),
+    )
+
+
 # Ephemeral by design: credentials live only in this process and are cleared on
 # backend restart.  Worker integration reads private config by opaque id; HTTP
 # responses always call RuntimeSession.public().
 runtime_sessions = RuntimeSessionStore()
 manager = JobManager(runtime_config_resolver=runtime_sessions.get_runtime_config)
 query_api.set_runtime_session_resolver(runtime_sessions.get_runtime_config)
+
+# A single worker matches the in-memory, process-local design: rate limits,
+# runtime sessions and libraries live in one process. Warn if an operator has
+# configured more, since they would diverge across processes.
+_web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
+if _web_concurrency > 1:
+    logger.warning(
+        "WEB_CONCURRENCY=%s > 1: rate limits, sessions and libraries are "
+        "process-local; run a single uvicorn worker.",
+        _web_concurrency,
+    )
+
+if allow_server_api_key() and server_key_daily_requests() == 0 and server_key_daily_video_minutes() == 0:
+    logger.warning(
+        "ALLOW_SERVER_API_KEY=true but both server-key daily budgets are "
+        "unlimited (SERVER_KEY_DAILY_REQUESTS=0 and "
+        "SERVER_KEY_DAILY_VIDEO_MINUTES=0); anonymous traffic can drain the "
+        "owner's provider quota without bound."
+    )
 
 # Stateless single-call video search and indexing; independent of the
 # Qdrant-backed pipeline above.
@@ -206,7 +382,7 @@ def _normalize_api_job_configuration(config: dict, session) -> dict:
 
 
 @app.exception_handler(RequestValidationError)
-async def safe_request_validation_error(
+def safe_request_validation_error(
     _request: Request, exc: RequestValidationError
 ):
     """Prevent FastAPI's default 422 body from reflecting API keys.
@@ -225,7 +401,7 @@ async def safe_request_validation_error(
 
 
 @app.exception_handler(StarletteHTTPException)
-async def friendly_upload_parse_error(request: Request, exc: StarletteHTTPException):
+def friendly_upload_parse_error(request: Request, exc: StarletteHTTPException):
     """Make FastAPI's opaque pre-endpoint multipart error actionable.
 
     File/Form parameters are parsed before ``create_job`` is invoked, so this
@@ -235,7 +411,7 @@ async def friendly_upload_parse_error(request: Request, exc: StarletteHTTPExcept
     if (
         request.url.path == "/api/processing/jobs"
         and exc.status_code == 400
-        and exc.detail == MULTIPART_PARSE_ERROR
+        and exc.detail in _MULTIPART_PARSE_DETAILS
     ):
         cause = type(exc.__cause__).__name__ if exc.__cause__ else "unknown"
         logger.warning("Processing upload multipart parse failed (cause=%s)", cause)
@@ -248,32 +424,18 @@ async def friendly_upload_parse_error(request: Request, exc: StarletteHTTPExcept
 
 
 def media_response(path, request: Request):
-    """Serve a local indexed upload with browser range-request support."""
-    size = path.stat().st_size
+    """Serve a local indexed upload with browser range-request support.
+
+    Starlette's ``FileResponse`` parses the Range header (``bytes=a-b``,
+    ``bytes=a-``, ``bytes=-n``), clamps to the file size, streams the file in
+    chunks, returns 206 with ``Content-Range``/``Accept-Ranges`` for a
+    satisfiable range, and 416 with ``Content-Range: bytes */size`` when the
+    range is unsatisfiable. Range support is available in Starlette >= 0.27;
+    requirements-api.txt pins a floor accordingly.
+    """
+
     content_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
-    header = request.headers.get("range")
-    if not header:
-        return FileResponse(path, media_type=content_type)
-    match = re.match(r"bytes=(\d*)-(\d*)", header)
-    if not match:
-        raise HTTPException(416, "Invalid range")
-    start = int(match.group(1) or 0)
-    end = min(int(match.group(2) or size - 1), size - 1)
-    if start > end or start >= size:
-        raise HTTPException(416, "Range outside file")
-    with path.open("rb") as stream:
-        stream.seek(start)
-        data = stream.read(end - start + 1)
-    return Response(
-        data,
-        status_code=206,
-        media_type=content_type,
-        headers={
-            "Content-Range": f"bytes {start}-{end}/{size}",
-            "Accept-Ranges": "bytes",
-            "Content-Length": str(len(data)),
-        },
-    )
+    return FileResponse(path, media_type=content_type)
 
 
 def job_or_404(job_id):
@@ -315,7 +477,7 @@ def _runtime_http_error(exc: Exception) -> HTTPException:
         return HTTPException(404, "Runtime session was not found")
     if isinstance(exc, RuntimeProfileError):
         # Runtime-profile validation errors name fields but never echo a key.
-        return HTTPException(400, str(exc))
+        return HTTPException(400, detail="Invalid runtime session configuration.")
     # Do not log the exception text or traceback here: a third-party client or
     # malformed request can embed a credential in either one.
     logger.error("Unexpected runtime-session failure (%s)", type(exc).__name__)
@@ -403,6 +565,47 @@ def preflight_runtime_session(session_id: str):
         raise _runtime_http_error(exc) from exc
 
 
+@app.get("/api/runtime/metrics")
+def runtime_metrics():
+    """In-memory request counters, exposed only when ENABLE_METRICS=true."""
+
+    if not enable_metrics():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "metrics_disabled"},
+        )
+    return {
+        "counters": counters(),
+        "uptime_seconds": round(uptime_seconds(), 1),
+    }
+
+
+@app.get("/api/runtime/limits")
+def runtime_limits_endpoint():
+    """Return only numbers and booleans describing the configured limits."""
+
+    return {
+        "max_upload_mb": max_upload_megabytes(),
+        "max_video_minutes": round(max_video_seconds() / 60, 1),
+        "server_key_available": allow_server_api_key()
+        and bool(
+            os.environ.get("GEMINI_API_KEY", "").strip()
+            or os.environ.get("OPENAI_API_KEY", "").strip()
+        ),
+        "clip_ttl_minutes": clip_ttl_minutes(),
+    }
+
+
+@app.get("/health/ready")
+def health_ready_endpoint():
+    """Readiness probe: pings Qdrant when configured."""
+
+    from .config import Settings
+
+    settings = Settings.from_env()
+    return health_ready(settings.qdrant_url, settings.qdrant_timeout_seconds)
+
+
 @app.post("/api/processing/jobs", status_code=201)
 async def create_job(video: UploadFile = File(...), configuration: str = Form("{}")):
     try:
@@ -418,11 +621,17 @@ async def create_job(video: UploadFile = File(...), configuration: str = Form("{
             if session.profile.id != config.get("profile_id"):
                 raise ValueError("Runtime session profile does not match the indexing job")
             config = _normalize_api_job_configuration(config, session)
-        data = await video.read()
-        job = manager.create(video.filename or "", data, config)
+        # Stream the upload straight into the job directory instead of holding
+        # it in a BytesIO first (a large upload would otherwise double in RAM).
+        try:
+            job = manager.create(video.filename or "", video.file, config)
+        except UploadTooLargeError:
+            raise
+        finally:
+            await video.close()
         return job.public()
-    except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, str(exc))
+    except (ValueError, VideoProbeError, RuntimeSessionNotFoundError, json.JSONDecodeError):
+        raise HTTPException(400, detail="Invalid job configuration.")
 
 
 @app.get("/api/processing/jobs/{job_id}")
@@ -434,36 +643,34 @@ def get_job(job_id: str):
 def start_job(job_id: str):
     try:
         return manager.start(job_id).public()
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
+    except KeyError as exc:
+        raise HTTPException(404, "Job not found") from exc
+    except RuntimeError:
+        raise HTTPException(409, detail="Processing job could not be started.")
 
 
 @app.post("/api/processing/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
-    return manager.cancel(job_id).public()
+    try:
+        return manager.cancel(job_id).public()
+    except KeyError as exc:
+        raise HTTPException(404, "Job not found") from exc
 
 
 @app.get("/api/processing/jobs/{job_id}/events")
-def events(job_id: str):
+async def events(job_id: str):
     job = job_or_404(job_id)
 
-    def stream():
+    async def stream():
         sent = 0
         while True:
             while sent < len(job.events):
                 yield f"data: {json.dumps(job.events[sent])}\n\n"
                 sent += 1
-            if job.status in {
-                "complete",
-                "completed_with_errors",
-                "partial",
-                "failed",
-                "cancelled",
-            }:
+            if job.status in TERMINAL_JOB_STATUSES:
                 break
-            import time
-
-            time.sleep(0.25)
+            # Yield control instead of occupying a worker thread per client.
+            await asyncio.sleep(0.25)
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 
@@ -650,11 +857,10 @@ def indexed_windows(
         settings, _expected, secrets = _library_runtime(
             runtime_session_id=runtime_session_id, profile_id=profile_id
         )
-        return {
-            "windows": list_windows(
-                settings=settings, video_id=video_id, limit=limit, include_vectors=vectors
-            )
-        }
+        result = list_windows(
+            settings=settings, video_id=video_id, limit=limit, include_vectors=vectors
+        )
+        return {"windows": result["windows"], "truncated": result.get("truncated", False)}
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

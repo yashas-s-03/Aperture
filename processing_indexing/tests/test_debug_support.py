@@ -15,6 +15,9 @@ from processing_indexing.debug_jobs import (
 )
 from processing_indexing.preflight import model_statuses
 from processing_indexing.probe import VideoProbeError
+from processing_indexing.profile_qdrant_store import (
+    reset_payload_index_cache_for_tests,
+)
 
 
 def test_preflight_reports_exact_checkpoints_without_loading(monkeypatch, tmp_path):
@@ -106,6 +109,7 @@ def test_collection_health_closes_its_short_lived_probe_client(monkeypatch):
 def test_list_windows_retries_a_transient_qdrant_timeout(monkeypatch, tmp_path):
     from processing_indexing import library
 
+    reset_payload_index_cache_for_tests()
     attempts = 0
 
     class FlakyClient:
@@ -123,7 +127,7 @@ def test_list_windows_retries_a_transient_qdrant_timeout(monkeypatch, tmp_path):
     monkeypatch.setattr(library, "_client", lambda _settings: FlakyClient())
     monkeypatch.setattr(library.time, "sleep", lambda _seconds: None)
 
-    assert library.list_windows(settings=Settings()) == []
+    assert library.list_windows(settings=Settings())["windows"] == []
     assert attempts == 2
 
 
@@ -131,6 +135,8 @@ def test_list_windows_repairs_missing_keyword_indexes_before_filtering(monkeypat
     """Cloud Qdrant requires a keyword payload index for `video_id` filters."""
 
     from processing_indexing import library
+
+    reset_payload_index_cache_for_tests()
 
     class CloudClient:
         def __init__(self):
@@ -154,7 +160,7 @@ def test_list_windows_repairs_missing_keyword_indexes_before_filtering(monkeypat
     monkeypatch.setenv("PROCESSING_JOBS_DIR", str(tmp_path))
     monkeypatch.setattr(library, "_client", lambda _settings: client)
 
-    assert library.list_windows(settings=Settings(), video_id="video-a") == []
+    assert library.list_windows(settings=Settings(), video_id="video-a")["windows"] == []
     assert {"video_id", "window_id"}.issubset(client.indexes)
 
 
@@ -238,7 +244,11 @@ def test_unreadable_uploaded_video_returns_400(tmp_path, monkeypatch):
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Video has no video stream"
+    body = response.json()
+    # Error text must not leak provider details; a generic message is used.
+    assert body["detail"] == "Invalid job configuration."
+    assert "request_id" in body
+    assert "Video has no video stream" not in body["detail"]
 
 
 def test_cache_invalidation_rules():

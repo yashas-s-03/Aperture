@@ -28,15 +28,20 @@ from .openai_runtime import (
     is_openai_model,
     sample_frames,
 )
+from .provider_errors import ProviderError, log_provider_failure
 from .search_prompt import SHARED_EDGE_CASES
 from .quick_demo import (
     DEFAULT_MODEL,
-    _CLIP_ROOT,
-    _VIDEO_MIME,
-    _language_clause,
-    _probe_duration,
-    _resolve_api_key,
+    CLIP_ROOT,
+    VIDEO_MIME,
+    check_video_duration,
+    language_clause,
+    probe_duration,
+    resolve_api_key,
+    save_upload,
 )
+from .server_key_budget import charge_server_key_minutes
+from .runtime_limits import allow_server_api_key, server_key_daily_video_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -167,48 +172,15 @@ def _strings(item: dict[str, Any], key: str) -> list[str]:
 
 
 
-def index_video_file(
-    *,
-    source: Path,
-    duration: float | None,
-    api_key: str,
-    model: str,
-    language: str,
-    workspace: Path,
-) -> dict[str, Any]:
-    """Index one already-downloaded video. Shared by the upload and Drive paths."""
+def _build_windows(
+    payload: dict[str, Any], request_id: str, duration: float | None
+) -> list[dict[str, Any]]:
+    """Normalise, validate and sort the model's raw window list.
 
-    prompt = _index_prompt(duration) + _language_clause(language)
+    Shared by the single-file helper and the ``/index`` route so both entry
+    points apply the same clamping and placeholder-vector rules.
+    """
 
-    if is_openai_model(model):
-        frames = sample_frames(source, duration, workspace)
-        try:
-            payload = openai_generate_moments(
-                api_key=api_key,
-                model=model,
-                prompt=prompt,
-                frames=frames,
-                response_schema=_INDEX_SCHEMA,
-            )
-        except OpenAIRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        provider, frames_sampled = "openai", len(frames)
-    else:
-        runtime = GoogleGenAIRuntime(api_key=api_key)
-        try:
-            payload, _ = runtime.generate_json(
-                model=model,
-                prompt=prompt,
-                media_path=source,
-                media_mime_type=_VIDEO_MIME.get(source.suffix.lower(), "video/mp4"),
-                response_schema=_INDEX_SCHEMA,
-                operation_name="quick_index",
-            )
-        except GeminiRuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        provider, frames_sampled = "gemini", 0
-
-    request_id = uuid.uuid4().hex
     raw_windows = payload.get("windows")
     windows: list[dict[str, Any]] = []
     if isinstance(raw_windows, list):
@@ -250,6 +222,54 @@ def index_video_file(
                 }
             )
     windows.sort(key=lambda entry: entry["start"])
+    return windows
+
+
+def index_video_file(
+    *,
+    source: Path,
+    duration: float | None,
+    api_key: str,
+    model: str,
+    language: str,
+    workspace: Path,
+) -> dict[str, Any]:
+    """Index one already-downloaded video. Shared by the upload and Drive paths."""
+
+    prompt = _index_prompt(duration) + language_clause(language)
+
+    if is_openai_model(model):
+        frames = sample_frames(source, duration, workspace)
+        try:
+            payload = openai_generate_moments(
+                api_key=api_key,
+                model=model,
+                prompt=prompt,
+                frames=frames,
+                response_schema=_INDEX_SCHEMA,
+            )
+        except OpenAIRuntimeError as exc:
+            log_provider_failure(logger, "OpenAI indexing", exc)
+            raise ProviderError(exc) from exc
+        provider, frames_sampled = "openai", len(frames)
+    else:
+        runtime = GoogleGenAIRuntime(api_key=api_key)
+        try:
+            payload, _ = runtime.generate_json(
+                model=model,
+                prompt=prompt,
+                media_path=source,
+                media_mime_type=VIDEO_MIME.get(source.suffix.lower(), "video/mp4"),
+                response_schema=_INDEX_SCHEMA,
+                operation_name="quick_index",
+            )
+        except GeminiRuntimeError as exc:
+            log_provider_failure(logger, "quick index", exc)
+            raise ProviderError(exc) from exc
+        provider, frames_sampled = "gemini", 0
+
+    request_id = uuid.uuid4().hex
+    windows = _build_windows(payload, request_id, duration)
 
     return {
         "request_id": request_id,
@@ -265,35 +285,50 @@ def index_video_file(
 
 
 @router.post("/index")
-async def quick_index(
+def quick_index(
     video: UploadFile = File(...),
     language: str = Form(""),
     api_key: str | None = Form(None),
     model: str | None = Form(None),
 ) -> dict[str, Any]:
-    """Segment one video into indexed windows with a single model call."""
+    """Segment one video into indexed windows with a single model call.
+
+    Runs as a plain ``def`` so Starlette executes it off the event loop; the
+    model call is blocking network I/O and must never stall other requests.
+    """
 
     resolved_model = (model or "").strip() or DEFAULT_MODEL
-    resolved_key = _resolve_api_key(api_key, resolved_model)
+    resolved_key = resolve_api_key(api_key, resolved_model)
 
     request_id = uuid.uuid4().hex
-    workspace = _CLIP_ROOT / f"index_{request_id}"
+    workspace = CLIP_ROOT / f"index_{request_id}"
     workspace.mkdir(parents=True, exist_ok=True)
 
     suffix = Path(video.filename or "upload.mp4").suffix.lower() or ".mp4"
     source = workspace / f"source{suffix}"
     try:
-        with source.open("wb") as handle:
-            shutil.copyfileobj(video.file, handle)
+        save_upload(video, source)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
     finally:
-        await video.close()
+        video.file.close()
 
     if not source.stat().st_size:
         shutil.rmtree(workspace, ignore_errors=True)
         raise HTTPException(status_code=400, detail="The uploaded video was empty.")
 
-    duration = _probe_duration(source)
-    prompt = _index_prompt(duration) + _language_clause(language)
+    duration = probe_duration(source)
+    if not api_key and allow_server_api_key():
+        charge_server_key_minutes(
+            duration / 60.0, server_key_daily_video_minutes()
+        )
+    try:
+        check_video_duration(duration)
+    except HTTPException:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise
+    prompt = _index_prompt(duration) + language_clause(language)
 
     try:
         if is_openai_model(resolved_model):
@@ -309,7 +344,8 @@ async def quick_index(
                     response_schema=_INDEX_SCHEMA,
                 )
             except OpenAIRuntimeError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                log_provider_failure(logger, "OpenAI indexing", exc)
+                raise ProviderError(exc) from exc
         else:
             frames_sampled = 0
             provider = "gemini"
@@ -319,60 +355,17 @@ async def quick_index(
                     model=resolved_model,
                     prompt=prompt,
                     media_path=source,
-                    media_mime_type=_VIDEO_MIME.get(suffix, "video/mp4"),
+                    media_mime_type=VIDEO_MIME.get(suffix, "video/mp4"),
                     response_schema=_INDEX_SCHEMA,
                     operation_name="quick_index",
                 )
             except GeminiRuntimeError as exc:
-                raise HTTPException(status_code=502, detail=str(exc)) from exc
+                log_provider_failure(logger, "quick index", exc)
+                raise ProviderError(exc) from exc
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 
-    raw_windows = payload.get("windows")
-    windows: list[dict[str, Any]] = []
-    if isinstance(raw_windows, list):
-        for position, item in enumerate(raw_windows):
-            if not isinstance(item, dict):
-                continue
-            try:
-                start = float(item.get("start_seconds"))
-                end = float(item.get("end_seconds"))
-            except (TypeError, ValueError):
-                continue
-            if not (math.isfinite(start) and math.isfinite(end)):
-                continue
-            if not (end > start >= 0):
-                continue
-            if duration is not None:
-                if start >= duration:
-                    continue
-                end = min(end, duration)
-
-            caption = str(item.get("caption") or "").strip()
-            transcript = str(item.get("transcript") or "").strip()
-            window_id = f"{request_id[:8]}_w{position:03d}"
-
-            windows.append(
-                {
-                    "window_id": window_id,
-                    "start": round(start, 2),
-                    "end": round(end, 2),
-                    "caption": caption,
-                    "transcript": transcript,
-                    "audio_events": _strings(item, "audio_events"),
-                    "objects": _strings(item, "objects"),
-                    "actions": _strings(item, "actions"),
-                    "search_terms": _strings_long(item, "search_terms"),
-                    "vectors": {
-                        "visual": _placeholder_vector(window_id + caption, 512),
-                        "audio_event": _placeholder_vector(window_id + "audio", 512),
-                        "speech_text": _placeholder_vector(window_id + transcript, 1024),
-                        "vlm_text": _placeholder_vector(window_id + "vlm", 1024),
-                    },
-                }
-            )
-
-    windows.sort(key=lambda entry: entry["start"])
+    windows = _build_windows(payload, request_id, duration)
 
     return {
         "request_id": request_id,
